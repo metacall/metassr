@@ -100,7 +100,12 @@ export default function Index() {
 				</p>
 			</section>
 
-			<Footer />
+			<div className="heroActions">
+				<a className="button" href="/docs">
+					Read the docs
+				</a>
+				<Footer />
+			</div>
 		</main>
 	);
 }

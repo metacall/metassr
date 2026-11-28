@@ -14,17 +14,34 @@ site/
 ├── src/
 │   ├── _app.tsx            # wraps every page in PageLayout
 │   ├── _head.tsx           # global <head> content
-│   ├── components/         # footer (github CTA), github, link
+│   ├── components/         # footer, docs shell, code block, github, link
 │   ├── data/benchmarks.ts  # benchmark figures shown on the landing page
 │   ├── layout/             # PageLayout
 │   ├── pages/index.tsx     # landing page
+│   ├── pages/docs/         # documentation pages (/docs, getting started, reference)
 │   ├── pages/_notfound.tsx # 404 page
-│   └── styles/global.css   # same stylesheet as the create templates
+│   ├── styles/global.css   # same stylesheet as the create templates
+│   └── styles/docs.css     # documentation layout and prose styles
 ├── static/assets/          # served at /static/assets (logos + og-image.png)
 ├── scripts/export-pages.mjs
 ├── scripts/generate-og.mjs # regenerates the social preview image
 └── metassr.toml            # build.type = "ssg"
 ```
+
+## Documentation pages
+
+The `/docs` section mirrors the user guides under `docs/`. Each page is a React
+component so it gets the same SSG output, sidebar and navigation as the rest of
+the site:
+
+- `pages/docs/index.tsx` — docs overview and links to every guide
+- `pages/docs/getting-started/` — overview, installation, containers, CLI and
+  folder structure
+- `pages/docs/route-handlers.tsx` — the full API route reference
+- `pages/docs/reference/metassr-directory.tsx` — `~/.metassr` reference
+
+When a guide in `docs/` changes, update its site page as well. The "Source on
+GitHub" link on each page points back to the markdown original.
 
 ## Design system
 
@@ -65,8 +82,9 @@ CI builds the SSG output inside the MetaSSR Docker app image, then runs
 
 - flattens `dist/pages/<route>/index.html` to `_site/<route>/index.html`;
 - copies the client bundles so `/dist/...` and `/static/...` URLs resolve;
-- injects `<base href="...">` and prefixes asset URLs with the project base
-  path (`BASE_PATH`, e.g. `/metassr`);
+- injects `<base href="...">` and prefixes root-absolute internal URLs
+  (`/docs/...`) and asset URLs with the project base path (`BASE_PATH`, e.g.
+  `/metassr`);
 - emits `404.html` and `.nojekyll`.
 
 To enable deployments, set **Settings → Pages → Source** to **GitHub Actions**
