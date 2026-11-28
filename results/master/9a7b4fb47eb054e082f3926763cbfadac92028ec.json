@@ -1,0 +1,71 @@
+{
+  "timestamp": "2026-11-28T13:15:17.638455",
+  "server": "http://localhost:8080",
+  "system": {
+    "os": "Linux",
+    "os_version": "7.0.0-1020-azure",
+    "arch": "x86_64",
+    "python": "3.11.18",
+    "cpu": "AMD EPYC 7763 64-Core Processor",
+    "cpu_cores": 4,
+    "memory_gb": 15.6
+  },
+  "tests": [
+    {
+      "name": "Light",
+      "threads": 1,
+      "connections": 10,
+      "duration": 20,
+      "rps": 17519.81,
+      "latency": "570.38us",
+      "latency_ms": 0.57038,
+      "p99": "0.96ms",
+      "p99_ms": 0.96,
+      "requests": 352142,
+      "errors": 0,
+      "memory_mb": 102.7
+    },
+    {
+      "name": "Medium",
+      "threads": 4,
+      "connections": 50,
+      "duration": 40,
+      "rps": 17605.27,
+      "latency": "2.72ms",
+      "latency_ms": 2.72,
+      "p99": "4.87ms",
+      "p99_ms": 4.87,
+      "requests": 705960,
+      "errors": 0,
+      "memory_mb": 104.2
+    },
+    {
+      "name": "Heavy",
+      "threads": 8,
+      "connections": 200,
+      "duration": 80,
+      "rps": 17425.96,
+      "latency": "11.48ms",
+      "latency_ms": 11.48,
+      "p99": "22.22ms",
+      "p99_ms": 22.22,
+      "requests": 1394456,
+      "errors": 0,
+      "memory_mb": 109.9
+    },
+    {
+      "name": "Stress",
+      "threads": 12,
+      "connections": 500,
+      "duration": 120,
+      "rps": 17121.19,
+      "latency": "29.45ms",
+      "latency_ms": 29.45,
+      "p99": "73.85ms",
+      "p99_ms": 73.85,
+      "requests": 2055539,
+      "errors": 0,
+      "memory_mb": 120.7
+    }
+  ]
+}
