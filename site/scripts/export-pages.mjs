@@ -67,11 +67,11 @@ function rewriteHtml(html) {
   if (!BASE) {
     return html;
   }
+  // Prefix every root-absolute internal URL with the deploy base path. The
+  // negative lookahead keeps protocol-relative URLs (//host) untouched.
   return html
-    .replaceAll('="/dist/', `="${BASE}/dist/`)
-    .replaceAll('="/static/', `="${BASE}/static/`)
-    .replaceAll("='/dist/", `='${BASE}/dist/`)
-    .replaceAll("='/static/", `='${BASE}/static/`);
+    .replace(/(href|src)="\/(?!\/)/g, `$1="${BASE}/`)
+    .replace(/(href|src)='\/(?!\/)/g, `$1='${BASE}/`);
 }
 
 function rewriteCss(css) {

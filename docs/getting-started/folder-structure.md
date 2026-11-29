@@ -113,6 +113,9 @@ function GET(req) {
 ```
 > **Note:** Every route shape must be claimed by a single file. `hello.js` and `hello.py` both map to `/api/hello`, and `$id.js` and `$slug.js` both map to `/api/:param`, so `metassr build` fails and the production server refuses to start, listing every conflict. Pages follow the same rule: `blog/$article.tsx` and `blog/$slug.tsx` both map to `/blog/:param`. In development the server warns, keeps the first file in deterministic order and keeps running.
 
+See [Route Handlers](../route-handlers.md) for the handler contract, supported
+methods and the full request/response format.
+
 ### Special Files
 
 MetaSSR uses several special files that help customize the behavior and appearance of your application across different pages:
