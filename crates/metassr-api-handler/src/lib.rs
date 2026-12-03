@@ -56,7 +56,7 @@ use types::{ApiRequest, ApiResponse};
 
 /// Stores loaded API route scripts and their MetaCall handles.
 pub struct ApiRoutes {
-    handles: Map<String, Handle>,
+    handles: Map<String, Arc<Handle>>,
     /// List of discovered route files.
     routes: Vec<ApiRouteFile>,
     /// Hash of the source each script was last loaded from. The lock also
@@ -144,7 +144,7 @@ impl ApiRoutes {
                 .unwrap()
                 .insert(path_str.clone(), source_hash(&code));
         }
-        self.handles.insert(path_str, handle);
+        self.handles.insert(path_str, Arc::new(handle));
 
         Ok(())
     }
@@ -172,7 +172,7 @@ impl ApiRoutes {
             .map_err(|e| anyhow!("Failed to reload script {:?}: {:?}", file_path, e))?;
 
         self.handles.remove(&path_str);
-        self.handles.insert(path_str.clone(), handle);
+        self.handles.insert(path_str.clone(), Arc::new(handle));
         loaded_sources.insert(path_str, hash);
 
         info!("Reloaded API script: {:?}", file_path);
@@ -195,23 +195,30 @@ impl ApiRoutes {
         method: &str,
         request: ApiRequest,
     ) -> Result<ApiResponse> {
-        let request_json = serde_json::to_string(&request)?;
-
-        debug!("Calling {}() with request: {}", method, request_json);
-
-        // Call the handler function with the request JSON
-        // MetaCall looks up the function by name in all loaded scripts
-        let guard = &self
+        let handle = self
             .handles
             .get(file_path)
+            .map(|guard| Arc::clone(guard.val()))
             .ok_or_else(|| anyhow!("No loaded handle for API script: {}", file_path))?;
-        let result: String = metacall_handle(guard.val(), method, vec![request_json])
-            .map_err(|e| anyhow!("Failed to call {}: {:?}", method, e))?;
+        let method = method.to_owned();
 
-        let response: ApiResponse = serde_json::from_str(&result)
-            .map_err(|e| anyhow!("Failed to parse response: {} (raw: {})", e, result))?;
+        tokio::task::spawn_blocking(move || {
+            let request_json = serde_json::to_string(&request)?;
 
-        Ok(response)
+            debug!("Calling {}() with request: {}", method, request_json);
+
+            // MetaCall handlers are synchronous. Keep them off the async runtime
+            // workers so slow user code cannot stall unrelated requests.
+            let result: String = metacall_handle(handle.as_ref(), &method, vec![request_json])
+                .map_err(|e| anyhow!("Failed to call {}: {:?}", method, e))?;
+
+            let response: ApiResponse = serde_json::from_str(&result)
+                .map_err(|e| anyhow!("Failed to parse response: {} (raw: {})", e, result))?;
+
+            Ok(response)
+        })
+        .await
+        .map_err(|e| anyhow!("API handler task failed: {}", e))?
     }
 
     /// Get the list of discovered routes.
@@ -567,7 +574,7 @@ mod tests {
 
         assert!(routes.handles.get(&path).is_none());
 
-        routes.handles.insert(path.clone(), Handle::new());
+        routes.handles.insert(path.clone(), Arc::new(Handle::new()));
         assert!(routes.handles.get(&path).is_some());
 
         routes.handles.remove(&path);
