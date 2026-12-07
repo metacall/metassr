@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-11-28T18:15:28.113071",
+  "timestamp": "2026-12-07T13:20:13.531915",
   "server": "http://localhost:8080",
   "system": {
     "os": "Linux",
@@ -16,56 +16,56 @@
       "threads": 1,
       "connections": 10,
       "duration": 20,
-      "rps": 28639.78,
-      "latency": "348.19us",
-      "latency_ms": 0.34819,
-      "p99": "600.00us",
-      "p99_ms": 0.6,
-      "requests": 572801,
+      "rps": 28106.0,
+      "latency": "355.05us",
+      "latency_ms": 0.35505000000000003,
+      "p99": "626.00us",
+      "p99_ms": 0.626,
+      "requests": 564917,
       "errors": 0,
-      "memory_mb": 103.0
+      "memory_mb": 102.6
     },
     {
       "name": "Medium",
       "threads": 4,
       "connections": 50,
       "duration": 40,
-      "rps": 28021.69,
-      "latency": "1.71ms",
-      "latency_ms": 1.71,
-      "p99": "3.16ms",
-      "p99_ms": 3.16,
-      "requests": 1123668,
+      "rps": 27839.26,
+      "latency": "1.72ms",
+      "latency_ms": 1.72,
+      "p99": "3.15ms",
+      "p99_ms": 3.15,
+      "requests": 1116340,
       "errors": 0,
-      "memory_mb": 104.5
+      "memory_mb": 104.1
     },
     {
       "name": "Heavy",
       "threads": 8,
       "connections": 200,
       "duration": 80,
-      "rps": 27994.83,
-      "latency": "7.14ms",
-      "latency_ms": 7.14,
-      "p99": "13.33ms",
-      "p99_ms": 13.33,
-      "requests": 2239837,
+      "rps": 27176.43,
+      "latency": "7.36ms",
+      "latency_ms": 7.36,
+      "p99": "13.63ms",
+      "p99_ms": 13.63,
+      "requests": 2174373,
       "errors": 0,
-      "memory_mb": 110.2
+      "memory_mb": 109.9
     },
     {
       "name": "Stress",
       "threads": 12,
       "connections": 500,
       "duration": 120,
-      "rps": 27810.25,
-      "latency": "18.11ms",
-      "latency_ms": 18.11,
-      "p99": "45.49ms",
-      "p99_ms": 45.49,
-      "requests": 3338096,
+      "rps": 26638.17,
+      "latency": "18.72ms",
+      "latency_ms": 18.72,
+      "p99": "45.77ms",
+      "p99_ms": 45.77,
+      "requests": 3197451,
       "errors": 0,
-      "memory_mb": 121.0
+      "memory_mb": 120.8
     }
   ]
 }
