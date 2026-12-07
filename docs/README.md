@@ -23,6 +23,7 @@ If you're new to the SSR Framework, start here! The [Getting Started](./getting-
 
 ## Reference
 
+- [Route Handlers](./route-handlers.md)
 - [The `.metassr` directory](./metassr-directory.md)
 
 
