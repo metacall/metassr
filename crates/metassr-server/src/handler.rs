@@ -124,10 +124,20 @@ impl<'a, S: Clone + Send + Sync + 'static> PagesHandler<'a, S> {
                     match &source {
                         PageSource::Static(html) => Html(html.clone()).into_response(),
                         PageSource::Dynamic(renderer) => {
-                            match renderer.render_with_context(&params, &query) {
-                                Ok(html) => Html(html).into_response(),
-                                Err(e) => {
+                            let renderer = Arc::clone(renderer);
+                            match tokio::task::spawn_blocking(move || {
+                                renderer.render_with_context(&params, &query)
+                            })
+                            .await
+                            {
+                                Ok(Ok(html)) => Html(html).into_response(),
+                                Ok(Err(e)) => {
                                     error!("SSR render failed: {e:?}");
+                                    (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
+                                        .into_response()
+                                }
+                                Err(e) => {
+                                    error!("SSR render task failed: {e:?}");
                                     (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
                                         .into_response()
                                 }
