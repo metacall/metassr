@@ -95,6 +95,10 @@ If you encounter a bug or have a suggestion for a new feature, please report it 
 
 ### 2. Submitting Code Contributions
 
+If the change is big, especially when you don't know where to start, please discuss with us first on Discord. We appreciate that.
+
+For bug fixes, we would prefer to have a regression test first — ideally one that fails without your change and passes with it.
+
 To contribute code, follow these steps:
 
 1. **Fork the Repository**: Fork the MetaSSR repository to your own GitHub account. You can do this by clicking the "Fork" button at the top right of the repository page.
