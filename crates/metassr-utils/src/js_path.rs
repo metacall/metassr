@@ -1,7 +1,7 @@
 use std::path::Path;
 
 pub fn to_js_path(path: &Path) -> String {
-    path.to_str().unwrap().replace('\\', "/")
+    path.to_string_lossy().replace('\\', "/")
 }
 
 #[cfg(test)]
