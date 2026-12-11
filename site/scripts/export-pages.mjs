@@ -4,12 +4,12 @@
 // directory that plain static hosts such as GitHub Pages can serve.
 //
 // MetaSSR emits HTML at dist/pages/<route>/index.html and references assets by
-// site-root absolute URLs (/dist/..., /static/...). Its own server does the
+// site-root absolute URLs (/.metassr/pages/..., /static/...). Its own server does the
 // route-to-file mapping at runtime. A static host does not run that code, so
 // this script:
 //
 //   1. flattens dist/pages/<route>/index.html to <out>/<route>/index.html
-//   2. copies the client bundles to <out>/dist/... so /dist/... URLs resolve
+//   2. copies the client bundles to <out>/.metassr/pages/
 //   3. copies static/ to <out>/static/
 //   4. injects <base href="..."> and prefixes root-absolute asset URLs with the
 //      deploy base path (e.g. /metassr for a GitHub project site)
@@ -29,6 +29,7 @@ const ROOT = process.cwd();
 const DIST = process.env.DIST || "dist";
 const STATIC = process.env.STATIC || "static";
 const OUT = process.env.OUT || "_site";
+const CLIENT_ASSETS = "/.metassr/pages";
 
 function normalizeBase(raw) {
   const value = (raw || "/").trim();
@@ -79,11 +80,11 @@ function rewriteCss(css) {
     return css;
   }
   return css
-    .replaceAll("url(/dist/", `url(${BASE}/dist/`)
+    .replaceAll(`url(${CLIENT_ASSETS}/`, `url(${BASE}${CLIENT_ASSETS}/`)
     .replaceAll("url(/static/", `url(${BASE}/static/`)
-    .replaceAll('url("/dist/', `url("${BASE}/dist/`)
+    .replaceAll(`url("${CLIENT_ASSETS}/`, `url("${BASE}${CLIENT_ASSETS}/`)
     .replaceAll('url("/static/', `url("${BASE}/static/`)
-    .replaceAll("url('/dist/", `url('${BASE}/dist/`)
+    .replaceAll(`url('${CLIENT_ASSETS}/`, `url('${BASE}${CLIENT_ASSETS}/`)
     .replaceAll("url('/static/", `url('${BASE}/static/`);
 }
 
@@ -126,8 +127,7 @@ async function main() {
     }
 
     if (ext === ".js" || ext === ".css") {
-      // Keep the /dist/... layout so absolute asset URLs resolve.
-      const dest = join(outDir, DIST, "pages", rel);
+      const dest = join(outDir, CLIENT_ASSETS.slice(1), rel);
       await mkdir(dirname(dest), { recursive: true });
       const content = await readFile(file);
       await writeFile(dest, ext === ".css" ? rewriteCss(content.toString("utf8")) : content);
@@ -135,8 +135,7 @@ async function main() {
     }
   }
 
-  // Route pages reference /dist/pages/... but the 404 handler needs the same
-  // assets available when served from arbitrary paths.
+  // Copy user assets for pages and the 404 handler.
   if (existsSync(join(ROOT, STATIC))) {
     for (const file of await walk(join(ROOT, STATIC))) {
       const rel = relative(join(ROOT, STATIC), file);
