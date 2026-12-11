@@ -20,6 +20,7 @@ use super::{
 
 pub struct PagesGenerator {
     server_pages_dir: PathBuf,
+    assets_dir: PathBuf,
     dist: DistDirContainer,
     head: String,
     output: HashMap<String, String>,
@@ -44,6 +45,7 @@ impl PagesGenerator {
             dist,
             head,
             server_pages_dir,
+            assets_dir: dist_path_buf.join("pages"),
             output,
         })
     }
@@ -65,6 +67,7 @@ impl PagesGenerator {
                 Some(page_entry) => {
                     // dbg!(&path.join("index.html"));
                     HtmlRenderer::new(&self.head, html_body, page_entry)
+                        .with_assets_dir(&self.assets_dir)
                         .render()?
                         .write(page_entry.path.join("index.html"))?;
                 }
