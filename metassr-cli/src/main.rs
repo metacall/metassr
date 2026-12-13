@@ -159,12 +159,18 @@ async fn main() -> Result<()> {
 
             cli::Builder::new(build_type, out_dir).exec()?;
         }
-        Commands::Start { port, serve } => {
+        Commands::Start {
+            port,
+            serve,
+            out_dir,
+        } => {
+            let (config_out_dir, _) = resolve_build(&config)?;
             let port = port
                 .or_else(|| config.as_ref().and_then(|c| c.server.as_ref()?.port))
                 .unwrap_or(DEFAULT_PORT);
+            let out_dir = out_dir.unwrap_or(config_out_dir);
 
-            cli::Runner::new(port, serve, allow_http_debug)
+            cli::Runner::new(port, serve, allow_http_debug, out_dir)
                 .exec()
                 .await?;
         }
@@ -269,6 +275,38 @@ mod tests {
         assert_eq!(
             resolve_build(&config_with_build_type(None)).unwrap().1,
             BuildingType::ServerSideRendering
+        );
+    }
+
+    fn config_with_out_dir(out_dir: Option<&str>) -> Option<MetaSSRConfig> {
+        Some(MetaSSRConfig {
+            build: Some(BuildConfig {
+                r#type: None,
+                out_dir: out_dir.map(str::to_owned),
+            }),
+            server: None,
+            debug: None,
+            dev: None,
+            middleware: None,
+            images: None,
+            lint: None,
+            plugins: None,
+        })
+    }
+
+    #[test]
+    fn missing_out_dir_defaults_to_dist() {
+        assert_eq!(resolve_build(&config_with_out_dir(None)).unwrap().0, "dist");
+        assert_eq!(resolve_build(&None).unwrap().0, "dist");
+    }
+
+    #[test]
+    fn out_dir_is_resolved_from_config() {
+        assert_eq!(
+            resolve_build(&config_with_out_dir(Some("custom-out")))
+                .unwrap()
+                .0,
+            "custom-out"
         );
     }
 

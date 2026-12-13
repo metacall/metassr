@@ -92,6 +92,10 @@ pub enum Commands {
         /// Serve the generated static site directly.
         #[arg(long)]
         serve: bool,
+
+        /// The output directory that `build` wrote. Defaults to `dist`, or `[build].out_dir` in metassr.toml.
+        #[arg(long)]
+        out_dir: Option<String>,
     },
 
     /// Creates a new MetaSSR project with the specified template.
@@ -169,9 +173,25 @@ mod tests {
     #[test]
     fn start_defaults() {
         let args = parse(&["start"]).unwrap();
-        if let Some(Commands::Start { port, serve }) = args.commands {
+        if let Some(Commands::Start {
+            port,
+            serve,
+            out_dir,
+        }) = args.commands
+        {
             assert_eq!(port, None);
             assert!(!serve);
+            assert_eq!(out_dir, None);
+        } else {
+            panic!("expected Start command");
+        }
+    }
+
+    #[test]
+    fn start_accepts_out_dir() {
+        let args = parse(&["start", "--out-dir", "custom-out"]).unwrap();
+        if let Some(Commands::Start { out_dir, .. }) = args.commands {
+            assert_eq!(out_dir.as_deref(), Some("custom-out"));
         } else {
             panic!("expected Start command");
         }

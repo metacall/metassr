@@ -194,11 +194,24 @@ metassr build --out-dir build-directory --type ssg`}</CodeBlock>
 							project with <code>ssg</code>.
 						</td>
 					</tr>
+					<tr>
+						<td>
+							<code>--out-dir</code>
+						</td>
+						<td>
+							<code>dist</code>
+						</td>
+						<td>
+							The directory that <code>metassr build</code> wrote. Falls back to{" "}
+							<code>[build].out_dir</code> in <code>metassr.toml</code>.
+						</td>
+					</tr>
 				</tbody>
 			</table>
 
 			<CodeBlock language="bash">{`metassr start [OPTIONS]
-metassr start --port 3000 --serve`}</CodeBlock>
+metassr start --port 3000 --serve
+metassr start --out-dir custom-out`}</CodeBlock>
 
 			<h2 id="dev">dev</h2>
 			<p>
