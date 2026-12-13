@@ -138,6 +138,7 @@ impl Dev {
             ws_port: self.ws_port,
             _enable_http_logging: self.allow_http_debug,
             root_path: self.root_path.clone(),
+            out_dir: PathBuf::from(&self.out_dir),
             running_type: RunningType::ServerSideRendering,
             mode: metassr_server::ServerMode::Development,
             rebuilder: Some(rebuilder),

@@ -97,6 +97,9 @@ Starts the HTTP server to serve your SSR application. You can also use this comm
 - **`--serve`**  
   Enables serving of the generated static site directly, it's used if you build your project with `ssg` building type.
 
+- **`--out-dir`** *(default: `dist`, or `[build].out_dir` in `metassr.toml`)*  
+  The directory that `metassr build` wrote. Must match the output directory used at build time.
+
 **Usage:**
 
 ```bash
@@ -107,6 +110,7 @@ metassr start [OPTIONS]
 
 ```bash
 metassr start --port 3000 --serve
+metassr start --out-dir custom-out
 ```
 
 ---
