@@ -164,6 +164,23 @@ mod test {
     }
 
     #[test]
+    fn generate_escapes_description_in_package_json() -> Result<()> {
+        let dir = tempfile::TempDir::new()?;
+        let description = "Say \"hello\" in C:\\work\nNext line ☕";
+
+        for template in ["js", "ts"] {
+            let project = dir.path().join(template);
+            Creator::new(project.to_str().unwrap(), "1.0.0", description, template).generate()?;
+            let manifest = std::fs::read_to_string(project.join("package.json"))?;
+
+            let manifest: serde_json::Value = serde_json::from_str(&manifest)?;
+            assert_eq!(manifest["description"], description);
+        }
+
+        Ok(())
+    }
+
+    #[test]
     fn generate_writes_complete_files() -> Result<()> {
         let dir = tempfile::TempDir::new()?;
         let project = dir.path().join("my-app");

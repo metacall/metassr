@@ -32,13 +32,16 @@ impl Template {
         let template = load_templates();
         let template = template.get(&self.to_string()).unwrap();
         let mut template = template.clone();
-        let package_json = from_utf8(template.get("package.json").unwrap())?
-            .replace(tags::NAME, &creator.project_name)
-            .replace(tags::VERSION, &creator.version)
-            .replace(tags::DESC, &creator.description)
-            .as_bytes()
-            .to_vec();
-        template.insert("package.json".to_string(), package_json);
+        let mut package_json = from_utf8(template.get("package.json").unwrap())?.to_owned();
+        for (tag, value) in [
+            (tags::NAME, &creator.project_name),
+            (tags::VERSION, &creator.version),
+            (tags::DESC, &creator.description),
+        ] {
+            let placeholder = format!("\"{tag}\"");
+            package_json = package_json.replacen(&placeholder, &serde_json::to_string(value)?, 1);
+        }
+        template.insert("package.json".to_string(), package_json.into_bytes());
         let ext = match *self {
             Template::Javascript => "jsx",
             Template::Typescript => "tsx",
