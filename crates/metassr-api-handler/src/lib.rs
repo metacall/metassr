@@ -36,11 +36,12 @@ use axum::{
     extract::{Path as AxumPath, Query},
     http::{header, HeaderMap, Method, StatusCode},
     response::IntoResponse,
-    routing::{get, MethodRouter},
+    routing::MethodRouter,
     Router,
 };
 use lock_freedom::map::Map;
 use metacall::{
+    bindings::metacall_handle_function,
     load::{self, Handle, Tag},
     metacall_handle,
 };
@@ -68,6 +69,23 @@ fn source_hash(code: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     code.hash(&mut hasher);
     hasher.finish()
+}
+
+/// HTTP methods an API route file may export as handler functions.
+const SUPPORTED_METHODS: [Method; 4] = [Method::GET, Method::POST, Method::PUT, Method::DELETE];
+
+/// Whether a loaded handle exports a function with this name.
+///
+/// The public `metacall_handle` call has no missing-function check for
+/// handles: a missing name comes back as a null value, which then fails
+/// casting to `String`. `metacall_handle_function` returns null directly,
+/// so it can tell "not exported" apart from a handler that ran and failed.
+fn handle_exports_function(handle: &Handle, name: &str) -> bool {
+    let Ok(c_name) = std::ffi::CString::new(name) else {
+        return false;
+    };
+    let func = unsafe { metacall_handle_function(handle.as_mut_raw_ptr(), c_name.as_ptr()) };
+    !func.is_null()
 }
 
 impl ApiRoutes {
@@ -187,6 +205,20 @@ impl ApiRoutes {
         self.routes.iter().any(|route| route.file_path == file_path)
     }
 
+    /// HTTP methods the loaded script at `file_path` exports handlers for,
+    /// in `SUPPORTED_METHODS` order. `None` when no script is loaded for
+    /// the path (unknown file, or it failed to load).
+    pub fn exported_methods(&self, file_path: &str) -> Option<Vec<Method>> {
+        let guard = self.handles.get(file_path)?;
+        Some(
+            SUPPORTED_METHODS
+                .iter()
+                .filter(|method| handle_exports_function(guard.val(), method.as_str()))
+                .cloned()
+                .collect(),
+        )
+    }
+
     /// Call a handler function (GET, POST, PUT, DELETE) on a loaded script.
     /// The function name should match the HTTP method (GET, POST, etc.)
     pub async fn call_handler(
@@ -261,21 +293,23 @@ pub async fn register_api_routes(
         return Ok((router, None));
     }
 
-    // Clone routes info before moving api_routes
+    // Clone routes info before moving api_routes, together with the
+    // methods each script actually exports: only those get handler routes,
+    // so any other method is a 405 from the router instead of a 500 from
+    // calling a function that does not exist.
     let routes_info: Vec<_> = api_routes
         .routes()
         .iter()
         .map(|r| {
-            (
-                r.route_path.clone(),
-                r.file_path.to_string_lossy().to_string(),
-            )
+            let file_path = r.file_path.to_string_lossy().to_string();
+            let methods = api_routes.exported_methods(&file_path).unwrap_or_default();
+            (r.route_path.clone(), file_path, methods)
         })
         .collect();
 
     let api_routes = Arc::new(api_routes);
 
-    for (route_path, file_path) in routes_info {
+    for (route_path, file_path, methods) in routes_info {
         let make_handler = |method: Method| {
             let api_routes = Arc::clone(&api_routes);
             let file_path = file_path.clone();
@@ -296,13 +330,27 @@ pub async fn register_api_routes(
             }
         };
 
-        // Create method router for supported API handler exports.
-        let method_router: MethodRouter = get(make_handler(Method::GET))
-            .post(make_handler(Method::POST))
-            .put(make_handler(Method::PUT))
-            .delete(make_handler(Method::DELETE));
+        // Create method router for the API handler exports this script
+        // actually provides. Unexported methods get axum's 405.
+        let mut method_router = MethodRouter::new();
+        if methods.contains(&Method::GET) {
+            method_router = method_router.get(make_handler(Method::GET));
+        }
+        if methods.contains(&Method::POST) {
+            method_router = method_router.post(make_handler(Method::POST));
+        }
+        if methods.contains(&Method::PUT) {
+            method_router = method_router.put(make_handler(Method::PUT));
+        }
+        if methods.contains(&Method::DELETE) {
+            method_router = method_router.delete(make_handler(Method::DELETE));
+        }
         router = router.route(&route_path, method_router);
-        debug!("Registered API route: {}", route_path);
+        debug!(
+            "Registered API route: {} [{}]",
+            route_path,
+            allow_header_value(&methods).to_str().unwrap_or_default()
+        );
     }
 
     Ok((router, Some(api_routes)))
@@ -334,6 +382,16 @@ fn merge_response_headers(extra: &HashMap<String, String>) -> HeaderMap {
     }
 
     headers
+}
+
+/// Build an `Allow` header value from a list of methods, e.g. `"GET, POST"`.
+fn allow_header_value(methods: &[Method]) -> header::HeaderValue {
+    let joined = methods
+        .iter()
+        .map(|method| method.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    header::HeaderValue::from_str(&joined).unwrap_or_else(|_| header::HeaderValue::from_static(""))
 }
 
 /// Handle an incoming API request.
@@ -368,6 +426,22 @@ async fn handle_api_request(
     };
 
     let method_str = method.as_str();
+
+    // A method the script does not export is a client error (405), not a
+    // handler failure (500). Registration only wires exported methods, but
+    // a hot reload can drop an export while the router stays built.
+    match api_routes.exported_methods(&file_path) {
+        Some(exported) if !exported.contains(&method) => {
+            let mut response_headers = merge_response_headers(&HashMap::new());
+            response_headers.insert(header::ALLOW, allow_header_value(&exported));
+            return (
+                StatusCode::METHOD_NOT_ALLOWED,
+                response_headers,
+                serde_json::json!({"error": "Method Not Allowed"}).to_string(),
+            );
+        }
+        _ => {}
+    }
 
     let result = api_routes
         .call_handler(&file_path, method_str, request)
@@ -473,6 +547,7 @@ mod tests {
 
     #[tokio::test]
     async fn register_api_routes_skips_failed_script() {
+        let _load_guard = load_lock().await;
         let tmp = tempfile::TempDir::new().unwrap();
         let root = tmp.path();
         let api_dir = root.join("src/api");
@@ -490,6 +565,7 @@ mod tests {
 
     #[tokio::test]
     async fn load_from_dir_excludes_scripts_that_fail_to_load() {
+        let _load_guard = load_lock().await;
         let tmp = tempfile::TempDir::new().unwrap();
         let api_dir = tmp.path();
         fs::write(api_dir.join("broken.js"), "function { invalid syntax").unwrap();
@@ -545,6 +621,172 @@ mod tests {
 
         assert!(json["error"].is_string());
         assert_eq!(json["error"], "Internal server error");
+    }
+
+    #[test]
+    fn exported_methods_is_none_for_unknown_file() {
+        let routes = ApiRoutes::new();
+        assert!(routes.exported_methods("src/api/missing.js").is_none());
+    }
+
+    #[test]
+    fn allow_header_lists_each_method() {
+        let value = allow_header_value(&[Method::GET, Method::POST]);
+        assert_eq!(value.to_str().unwrap(), "GET, POST");
+
+        let value = allow_header_value(&[]);
+        assert_eq!(value.to_str().unwrap(), "");
+    }
+
+    /// Serializes tests that load scripts. Loading spins up language
+    /// runtimes inside MetaCall, which abort if several test threads do it
+    /// at once (seen as a libnode assertion failure under parallel tests).
+    static LOAD_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+        std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+    async fn load_lock() -> tokio::sync::MutexGuard<'static, ()> {
+        LOAD_LOCK.lock().await
+    }
+
+    /// Initialize MetaCall once for the test process, as the CLI does before
+    /// loading scripts. The destroy guard is leaked on purpose: dropping it
+    /// from a test thread while other tests run would race their loads.
+    fn ensure_metacall_initialized() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let guard = metacall::initialize().unwrap();
+            std::mem::forget(guard);
+        });
+    }
+
+    fn write_get_only_hello(api_dir: &Path) {
+        fs::create_dir_all(api_dir).unwrap();
+        fs::write(
+            api_dir.join("hello.js"),
+            "function GET(_req) {\
+             return JSON.stringify({ status: 200, body: { message: 'hi' } });\
+             }\nmodule.exports = { GET };",
+        )
+        .unwrap();
+    }
+
+    /// Load a GET-only `hello.js` into a fresh `ApiRoutes`.
+    async fn load_get_only_routes(tmp: &tempfile::TempDir) -> (ApiRoutes, String) {
+        ensure_metacall_initialized();
+        let api_dir = tmp.path().join("src/api");
+        write_get_only_hello(&api_dir);
+
+        let mut routes = ApiRoutes::new();
+        routes.load_from_dir(&api_dir).await.unwrap();
+        let file_path = routes
+            .routes()
+            .first()
+            .expect("hello.js must load in the test runtime")
+            .file_path
+            .to_string_lossy()
+            .to_string();
+        (routes, file_path)
+    }
+
+    #[tokio::test]
+    async fn exported_methods_only_lists_exported_handlers() {
+        let _load_guard = load_lock().await;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (routes, file_path) = load_get_only_routes(&tmp).await;
+
+        assert_eq!(routes.exported_methods(&file_path), Some(vec![Method::GET]));
+    }
+
+    #[tokio::test]
+    async fn handle_api_request_returns_405_for_unexported_method() {
+        let _load_guard = load_lock().await;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (routes, file_path) = load_get_only_routes(&tmp).await;
+        let routes = Arc::new(routes);
+
+        let response = handle_api_request(
+            Arc::clone(&routes),
+            HeaderMap::new(),
+            Method::POST,
+            HashMap::new(),
+            HashMap::new(),
+            String::new(),
+            file_path.clone(),
+            "/api/hello".to_string(),
+        )
+        .await
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(
+            response.headers().get(header::ALLOW).unwrap(),
+            &allow_header_value(&[Method::GET])
+        );
+
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["error"], "Method Not Allowed");
+
+        // The exported method still reaches the handler.
+        let response = handle_api_request(
+            routes,
+            HeaderMap::new(),
+            Method::GET,
+            HashMap::new(),
+            HashMap::new(),
+            String::new(),
+            file_path,
+            "/api/hello".to_string(),
+        )
+        .await
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn registered_route_returns_405_for_unexported_method() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let _load_guard = load_lock().await;
+        ensure_metacall_initialized();
+        let tmp = tempfile::TempDir::new().unwrap();
+        write_get_only_hello(&tmp.path().join("src/api"));
+
+        let (router, routes) =
+            register_api_routes(Router::new(), tmp.path(), DuplicateRoutesPolicy::Error)
+                .await
+                .unwrap();
+        assert!(routes.is_some());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        let request = async |request_line: &str| {
+            let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            stream
+                .write_all(
+                    format!("{request_line} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .as_bytes(),
+                )
+                .await
+                .unwrap();
+            let mut raw = String::new();
+            stream.read_to_string(&mut raw).await.unwrap();
+            raw
+        };
+
+        let raw = request("POST /api/hello").await;
+        assert!(raw.contains("405"), "{raw}");
+        assert!(raw.to_lowercase().contains("allow: get"), "{raw}");
+
+        let raw = request("GET /api/hello").await;
+        assert!(raw.contains("200"), "{raw}");
+
+        server.abort();
     }
 
     #[test]
