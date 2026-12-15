@@ -806,8 +806,14 @@ mod tests {
                     .expect("reload channel closed unexpectedly"),
             );
         }
-        assert!(outcomes.contains(&Ok("#root".to_string())), "got: {outcomes:?}");
-        assert!(outcomes.contains(&Err("home".to_string())), "got: {outcomes:?}");
+        assert!(
+            outcomes.contains(&Ok("#root".to_string())),
+            "got: {outcomes:?}"
+        );
+        assert!(
+            outcomes.contains(&Err("home".to_string())),
+            "got: {outcomes:?}"
+        );
         assert_get_contains(&mut app, "/?step=lag", "ssr-v4:").await;
         assert_get_contains(&mut app, "/home?step=lag", "home-v1:").await;
     }
@@ -916,7 +922,12 @@ mod tests {
         assert_get_contains(&mut app, "/?step=after-missing-manifest", "manifest-v1:").await;
 
         // 3. Missing route entry in manifest
-        write_ssr_fixture(&dist_dir, &head_src, &cache_dir, &[("home", 3202, "home-v1")]);
+        write_ssr_fixture(
+            &dist_dir,
+            &head_src,
+            &cache_dir,
+            &[("home", 3202, "home-v1")],
+        );
         rebuild_tx
             .send(RebuildType::Page(PathBuf::from("src/pages/index.tsx")))
             .unwrap();
