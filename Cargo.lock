@@ -1043,6 +1043,7 @@ version = "1.0.0-alpha"
 dependencies = [
  "anyhow",
  "dunce",
+ "serde_json",
  "tempfile",
  "walkdir",
 ]
