@@ -3,12 +3,20 @@ use dunce;
 use lazy_static::lazy_static;
 use metacall::{load, metacall_no_arg};
 use metassr_utils::{cache_dir::CacheDir, checker::CheckerState, js_path::to_js_path};
-use std::{collections::HashMap, ffi::OsStr, path::PathBuf, sync::Mutex};
+use std::{
+    collections::{hash_map::DefaultHasher, HashMap},
+    ffi::OsStr,
+    fs,
+    hash::{Hash, Hasher},
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 use metassr_bundler::WebBundler;
 
 lazy_static! {
     static ref IS_HEAD_SCRIPT_LOADED: Mutex<CheckerState> = Mutex::new(CheckerState::default());
+    static ref LAST_HEAD_BUNDLE_HASH: Mutex<Option<u64>> = Mutex::new(None);
 }
 
 pub struct HeadRenderer {
@@ -29,9 +37,24 @@ impl HeadRenderer {
         }
     }
 
+    /// Clears the cached head script load state so the next render re-bundles and reloads it.
+    pub fn reset_loaded_state() {
+        IS_HEAD_SCRIPT_LOADED.lock().unwrap().make_false();
+        *LAST_HEAD_BUNDLE_HASH.lock().unwrap() = None;
+    }
+
+    fn hash_file(path: &Path) -> Result<u64> {
+        let bytes = fs::read(path)?;
+        let mut hasher = DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        Ok(hasher.finish())
+    }
+
     pub fn render(&mut self, bundler: bool) -> Result<String> {
         let mut guard = IS_HEAD_SCRIPT_LOADED.lock().unwrap();
-        if !guard.is_true() {
+        let mut last_hash = LAST_HEAD_BUNDLE_HASH.lock().unwrap();
+
+        if !guard.is_true() || self.dev_mode {
             if bundler {
                 self.bundle()?;
             }
@@ -45,9 +68,30 @@ impl HeadRenderer {
                 .join("server")
                 .join("head.js");
 
-            let _ = load::from_single_file(load::Tag::NodeJS, &bundle_path, None);
-            guard.make_true()
+            if !bundle_path.exists() {
+                guard.make_false();
+                *last_hash = None;
+                return Err(anyhow!(
+                    "Head bundle not found: {}",
+                    bundle_path.display()
+                ));
+            }
+
+            let current_hash = Self::hash_file(&bundle_path)?;
+            if !guard.is_true() || *last_hash != Some(current_hash) {
+                if let Err(e) = load::from_single_file(load::Tag::NodeJS, &bundle_path, None) {
+                    guard.make_false();
+                    *last_hash = None;
+                    return Err(anyhow!(
+                        "Cannot load head script {}: {e:?}",
+                        bundle_path.display()
+                    ));
+                }
+                guard.make_true();
+                *last_hash = Some(current_hash);
+            }
         }
+        drop(last_hash);
         drop(guard);
 
         match metacall_no_arg::<String>("render_head") {
@@ -122,5 +166,56 @@ export function render_head() {{
 
         // Entry name "server/head" => esbuild outputs to dist/server/head.js (no collision)
         Ok(HashMap::from([("server/head".to_string(), fullpath)]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn failed_load_does_not_set_loaded_flag() {
+        let _test_guard = TEST_LOCK.lock().unwrap();
+        HeadRenderer::reset_loaded_state();
+
+        let temp = tempdir().unwrap();
+        let cache_dir = CacheDir::new(&temp.path().join("cache")).unwrap();
+        let mut renderer = HeadRenderer::new(&temp.path().join("_head.tsx"), cache_dir, false);
+
+        let result = renderer.render(false);
+        assert!(result.is_err());
+        assert!(!IS_HEAD_SCRIPT_LOADED.lock().unwrap().is_true());
+        assert!(LAST_HEAD_BUNDLE_HASH.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn reset_loaded_state_clears_flag_and_hash() {
+        let _test_guard = TEST_LOCK.lock().unwrap();
+        IS_HEAD_SCRIPT_LOADED.lock().unwrap().make_true();
+        *LAST_HEAD_BUNDLE_HASH.lock().unwrap() = Some(42);
+
+        HeadRenderer::reset_loaded_state();
+
+        assert!(!IS_HEAD_SCRIPT_LOADED.lock().unwrap().is_true());
+        assert!(LAST_HEAD_BUNDLE_HASH.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn dev_mode_missing_bundle_clears_previously_loaded_flag() {
+        let _test_guard = TEST_LOCK.lock().unwrap();
+        IS_HEAD_SCRIPT_LOADED.lock().unwrap().make_true();
+        *LAST_HEAD_BUNDLE_HASH.lock().unwrap() = Some(42);
+
+        let temp = tempdir().unwrap();
+        let cache_dir = CacheDir::new(&temp.path().join("cache")).unwrap();
+        let mut renderer = HeadRenderer::new(&temp.path().join("_head.tsx"), cache_dir, true);
+
+        let result = renderer.render(false);
+        assert!(result.is_err());
+        assert!(!IS_HEAD_SCRIPT_LOADED.lock().unwrap().is_true());
+        assert!(LAST_HEAD_BUNDLE_HASH.lock().unwrap().is_none());
     }
 }
