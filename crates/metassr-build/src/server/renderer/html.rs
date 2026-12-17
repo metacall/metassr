@@ -1,17 +1,19 @@
-use std::path::Path;
+use std::path::{absolute, Path};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use metassr_fs_analyzer::dist_dir::PageEntry;
 use metassr_html::{
     builder::{HtmlBuilder, HtmlOutput},
     html_props::HtmlPropsBuilder,
     template::HtmlTemplate,
 };
+use metassr_utils::routes::CLIENT_ASSET_PREFIX;
 
 pub struct HtmlRenderer<'a> {
     head: String,
     body: String,
     page_entry: &'a PageEntry,
+    assets_dir: &'a Path,
     props_json: Option<String>,
 }
 
@@ -21,6 +23,7 @@ impl<'a> HtmlRenderer<'a> {
             head: head.to_string(),
             body: body.to_string(),
             page_entry,
+            assets_dir: Path::new("dist/pages"),
             props_json: None,
         }
     }
@@ -30,20 +33,36 @@ impl<'a> HtmlRenderer<'a> {
         self
     }
 
+    pub fn with_assets_dir(mut self, assets_dir: &'a Path) -> Self {
+        self.assets_dir = assets_dir;
+        self
+    }
+
+    fn asset_url(assets_dir: &Path, path: &Path) -> Result<String> {
+        let path = absolute(path)?;
+        let mut url = CLIENT_ASSET_PREFIX.to_owned();
+        for segment in path.strip_prefix(assets_dir)? {
+            url.push('/');
+            url.push_str(segment.to_str().context("Client asset path is not UTF-8")?);
+        }
+        Ok(url)
+    }
+
     pub fn render(&self) -> Result<HtmlOutput> {
+        let assets_dir = absolute(self.assets_dir)?;
         let scripts: Vec<String> = self
             .page_entry
             .scripts
             .iter()
-            .map(|p| Path::new("/").join(p).to_str().unwrap().to_owned())
-            .collect();
+            .map(|p| Self::asset_url(&assets_dir, p))
+            .collect::<Result<_>>()?;
 
         let styles: Vec<String> = self
             .page_entry
             .styles
             .iter()
-            .map(|p| Path::new("/").join(p).to_str().unwrap().to_owned())
-            .collect();
+            .map(|p| Self::asset_url(&assets_dir, p))
+            .collect::<Result<_>>()?;
 
         let root_div = format!("<div id='root'>{}</div>", self.body);
         let body_content = match &self.props_json {
@@ -99,6 +118,37 @@ mod tests {
             styles: vec![],
             path: PathBuf::from("pages/test"),
         }
+    }
+
+    #[test]
+    fn renders_bundle_urls_under_the_public_asset_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let assets = dir.path().join("custom-output").join("pages");
+        let mut entry = PageEntry::new(assets.join("about"));
+        entry.push_script(&entry.path.join("main.js"));
+        entry.push_style(&entry.path.join("style.css"));
+
+        let output = HtmlRenderer::new("", "content", &entry)
+            .with_assets_dir(&assets)
+            .render()
+            .unwrap()
+            .to_string();
+        assert!(output.contains(r#"src="/.metassr/pages/about/main.js""#));
+        assert!(output.contains(r#"href="/.metassr/pages/about/style.css""#));
+    }
+
+    #[test]
+    fn resolves_relative_manifest_assets_against_an_absolute_pages_directory() {
+        let assets_dir = absolute("dist/pages").unwrap();
+        let mut entry = PageEntry::new(assets_dir.clone());
+        entry.push_script(Path::new("dist/pages/index.js"));
+
+        let output = HtmlRenderer::new("", "content", &entry)
+            .with_assets_dir(&assets_dir)
+            .render()
+            .unwrap()
+            .to_string();
+        assert!(output.contains(r#"src="/.metassr/pages/index.js""#));
     }
 
     #[test]

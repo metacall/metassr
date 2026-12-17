@@ -158,6 +158,8 @@ localhost:<PORT>/static/favicon.ico
 
 The `dist` directory is where the compiled output of your project is stored after running [the build command](./cli.md#build). It contains the optimized and minified versions of your assets and code. It's used to render your web application on the server-side.
 
+MetaSSR serves client JavaScript and CSS under `/.metassr/pages/`. Rebuild static exports to update existing asset URLs.
+
 ```plaintext
 dist/
 ├── cache

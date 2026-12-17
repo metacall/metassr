@@ -215,6 +215,10 @@ export default function FolderStructure() {
 				<a href="/docs/getting-started/cli#build">the build command</a>. It contains the
 				optimized assets and code used to render your application on the server.
 			</p>
+			<p>
+				MetaSSR serves client JavaScript and CSS under <code>/.metassr/pages/</code>. Rebuild
+				static exports to update existing asset URLs.
+			</p>
 
 			<CodeBlock language="text">
 				{`dist/

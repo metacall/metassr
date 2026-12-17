@@ -46,11 +46,11 @@ async function testIndexPage() {
     await assert(html.includes('lang="en"'), 'Has lang="en" attribute');
     await assert(html.includes('id="root"'), 'Has #root element');
     await assert(
-        normalizedHtml.includes('/dist/pages/index.js.js'),
+        normalizedHtml.includes('/.metassr/pages/index.js.js'),
         'Has page JS bundle reference'
     );
     await assert(
-        normalizedHtml.includes('/dist/pages/index.js.css'),
+        normalizedHtml.includes('/.metassr/pages/index.js.css'),
         'Has page CSS bundle reference'
     );
 

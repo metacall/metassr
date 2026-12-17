@@ -1,4 +1,4 @@
-use std::{collections::HashMap, ffi::OsStr};
+use std::{collections::HashMap, ffi::OsStr, path::PathBuf};
 
 use anyhow::Result;
 use serde_json::json;
@@ -14,6 +14,7 @@ pub struct PageRenderer {
     head: String,
     exec: RenderExec,
     entries: PageEntry,
+    assets_dir: PathBuf,
 }
 
 impl PageRenderer {
@@ -35,11 +36,13 @@ impl PageRenderer {
             head,
             exec,
             entries: entry.page_entry,
+            assets_dir: PathBuf::from(manifest_parent.as_ref()).join("pages"),
         })
     }
     pub fn render(&self) -> Result<String> {
         let body = self.exec.call()?;
         Ok(HtmlRenderer::new(&self.head, &body, &self.entries)
+            .with_assets_dir(&self.assets_dir)
             .render()?
             .to_string())
     }
@@ -56,6 +59,7 @@ impl PageRenderer {
         let ctx_json = serde_json::to_string(&ctx)?;
         let body = self.exec.call_with_context(&ctx_json)?;
         Ok(HtmlRenderer::new(&self.head, &body, &self.entries)
+            .with_assets_dir(&self.assets_dir)
             .with_props(ctx_json)
             .render()?
             .to_string())
