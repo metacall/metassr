@@ -1,3 +1,10 @@
+//! HTTP and live-reload server for MetaSSR applications.
+//!
+//! `metassr-server` serves static assets (`/static`, `/dist/pages`), polyglot API
+//! routes, and SSR/SSG pages built by `metassr-build`. In [`ServerMode::Development`],
+//! it also starts a WebSocket [`live_reload::LiveReloadServer`] and injects the
+//! live-reload client script into HTML responses.
+
 mod fallback;
 mod handler;
 mod layers;
@@ -31,9 +38,12 @@ use tracing::{debug, info, warn};
 
 use crate::live_reload::inject_live_reload_script;
 
+/// Controls whether the server runs with development conveniences or production hardening.
 #[derive(Debug, Clone, Copy)]
 pub enum ServerMode {
+    /// Enables WebSocket live reload, script injection, and automatic port fallback on bind conflicts.
     Development,
+    /// Blocks `.map` sourcemap requests and requires binding the exact configured port.
     Production,
 }
 
@@ -46,9 +56,12 @@ impl std::fmt::Display for ServerMode {
     }
 }
 
+/// Rendering strategy used when serving page routes.
 #[derive(Debug, Clone, Copy)]
 pub enum RunningType {
+    /// Serves pre-rendered static HTML files from `dist/pages`.
     StaticSiteGeneration,
+    /// Renders pages dynamically on each request.
     ServerSideRendering,
 }
 
@@ -61,25 +74,36 @@ impl std::fmt::Display for RunningType {
     }
 }
 
+/// Configuration options for [`Server`].
 pub struct ServerConfigs {
+    /// TCP port for the HTTP server.
     pub port: u16,
+    /// TCP port for the development live-reload WebSocket server.
     pub ws_port: u16,
+    /// Enables HTTP request/response tracing when `true`.
     pub _enable_http_logging: bool,
+    /// Root directory of the MetaSSR project (containing `static/`, `dist/`, and `src/`).
     pub root_path: PathBuf,
+    /// Page rendering mode ([`RunningType::ServerSideRendering`] or [`RunningType::StaticSiteGeneration`]).
     pub running_type: RunningType,
+    /// Runtime mode ([`ServerMode::Development`] or [`ServerMode::Production`]).
     pub mode: ServerMode,
+    /// Optional file-watcher rebuilder used in development mode to broadcast rebuild events.
     pub rebuilder: Option<Arc<Rebuilder>>,
 }
 
+/// Axum-based HTTP server for MetaSSR applications.
 pub struct Server {
     configs: ServerConfigs,
 }
 
 impl Server {
+    /// Creates a new [`Server`] with the given [`ServerConfigs`].
     pub fn new(configs: ServerConfigs) -> Self {
         Self { configs }
     }
 
+    /// Binds the TCP listener, assembles static, API, page, and middleware layers, and serves requests.
     pub async fn run(&self) -> Result<()> {
         let listener = match self.configs.mode {
             ServerMode::Development => bind_http_listener_with_fallback(self.configs.port).await?,
@@ -240,6 +264,7 @@ fn static_router(static_dir: &Path, dist_dir: &Path) -> Router {
         .nest_service("/dist/pages", ServeDir::new(dist_dir.join("pages")))
 }
 
+/// Middleware applied in [`ServerMode::Production`] to hide `.map` sourcemap files with 404.
 async fn deny_sourcemaps(
     req: axum::extract::Request,
     next: axum::middleware::Next,
@@ -250,6 +275,7 @@ async fn deny_sourcemaps(
     next.run(req).await
 }
 
+/// Binds a dual-stack IPv6 (`[::]`) TCP listener with `IPV6_V6ONLY = false` so both IPv4 and IPv6 clients can connect.
 async fn bind_listener(port: u16) -> std::result::Result<TcpListener, Error> {
     let socket = Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP))?;
 

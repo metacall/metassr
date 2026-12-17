@@ -10,6 +10,8 @@ use axum::{
 use tower_layer::Layer;
 use tower_service::Service;
 
+/// Mutable wrapper around Axum's [`Router`] so handlers can register routes,
+/// middleware layers, and fallbacks in place.
 #[derive(Debug, Clone)]
 pub struct RouterMut<S: Clone + Send + Sync + 'static>(Router<S>);
 
