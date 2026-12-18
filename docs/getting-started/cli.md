@@ -23,7 +23,7 @@ The MetaSSR CLI is a powerful tool designed to streamline the development, build
 These options can be used with any command to modify the behavior of the MetaSSR CLI:
 
 - **`-V`, `--version`**  
-  Prints the MetaSSR ASCII banner and version number, then exits.
+  Prints the MetaSSR ASCII banner and version number.
 
 - **`--root`** *(default: `.`)*  
   The root directory of your project. Use this option to specify a different directory if your project files are not in the current working directory.
@@ -38,7 +38,7 @@ These options can be used with any command to modify the behavior of the MetaSSR
 - **`--log-file`**  
   Specifies the file path where logs will be saved. If not provided, logs will be output to the console.
 
-> **Configuration file (`metassr.toml`):** If a `metassr.toml` file exists in the project root, CLI flags for `build`, `start`, `dev`, and `--debug-mode` fall back to the values configured there when omitted on the command line.
+> **Configuration file (`metassr.toml`):** If `metassr.toml` exists in the project root, the CLI reads it and uses its values for any option you didn't pass on the command line. Priorities are: CLI flag → `metassr.toml` → built-in default, so CLI flags always win.
 
 ---
 
