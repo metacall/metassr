@@ -22,18 +22,23 @@ The MetaSSR CLI is a powerful tool designed to streamline the development, build
 
 These options can be used with any command to modify the behavior of the MetaSSR CLI:
 
+- **`-V`, `--version`**  
+  Prints the MetaSSR ASCII banner and version number.
+
 - **`--root`** *(default: `.`)*  
   The root directory of your project. Use this option to specify a different directory if your project files are not in the current working directory.
 
 - **`--debug-mode`**  
   Enables debug mode, which provides additional logging details. This is useful for troubleshooting and understanding the internal workings of the framework.
   - **Possible values:**
-    - `All` - Enables all available debug logs.
-    - `Metacall` - Logs related specifically to MetaCall operations.
-    - `Http` - Logs HTTP request and response details.
+    - `all` - Enables all available debug logs.
+    - `metacall` - Logs related specifically to MetaCall operations.
+    - `http` - Logs HTTP request and response details.
 
 - **`--log-file`**  
   Specifies the file path where logs will be saved. If not provided, logs will be output to the console.
+
+> **Configuration file (`metassr.toml`):** If `metassr.toml` exists in the project root, the CLI reads it and uses its values for any option you didn't pass on the command line. Priorities are: CLI flag → `metassr.toml` → built-in default, so CLI flags always win.
 
 ---
 
@@ -214,6 +219,12 @@ Here are some practical examples of how to use the MetaSSR CLI:
 
    ```bash
    metassr --debug-mode=all build --out-dir custom-build
+   ```
+
+5. **Start the development server with live reload:**
+
+   ```bash
+   metassr dev --port 3000 --ws-port 3001
    ```
 
 ---
