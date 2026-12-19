@@ -12,6 +12,7 @@ dunce = "1.0"
 
 [dependencies]
 anyhow = "1.0.86"
+serde_json = "1.0.120"
 
 [dev-dependencies]
 tempfile = "3"
