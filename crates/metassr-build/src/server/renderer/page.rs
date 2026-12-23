@@ -29,7 +29,7 @@ impl PageRenderer {
         let entry = manifest.get(route).unwrap().clone();
 
         let exec = RenderExec::new(entry.id, &entry.renderer)?;
-        let head = HeadRenderer::new(&manifest.global.head, cache, false).render(false)?;
+        let head = HeadRenderer::new(cache).render()?;
 
         Ok(Self {
             head,

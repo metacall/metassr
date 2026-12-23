@@ -3,7 +3,7 @@ mod vendor;
 use anyhow::{anyhow, Result};
 use lazy_static::lazy_static;
 use metacall::{load, metacall};
-use metassr_utils::{checker::CheckerState, js_path::to_js_path};
+use metassr_utils::{build_mode::BuildMode, checker::CheckerState, js_path::to_js_path};
 use std::{collections::HashMap, ffi::OsStr, path::Path, sync::Mutex};
 
 lazy_static! {
@@ -18,14 +18,14 @@ const BUNDLING_FUNC: &str = "web_bundling";
 pub struct WebBundler<'a> {
     pub targets: HashMap<String, &'a Path>,
     pub dist_path: &'a Path,
-    pub dev_mode: bool,
+    pub mode: BuildMode,
 }
 
 impl<'a> WebBundler<'a> {
     pub fn new<S>(
         targets: &'a HashMap<String, String>,
         dist_path: &'a S,
-        dev_mode: bool,
+        mode: BuildMode,
     ) -> Result<Self>
     where
         S: AsRef<OsStr> + ?Sized,
@@ -52,7 +52,7 @@ impl<'a> WebBundler<'a> {
         Ok(Self {
             targets,
             dist_path: Path::new(dist_path),
-            dev_mode,
+            mode,
         })
     }
 
@@ -82,7 +82,7 @@ impl<'a> WebBundler<'a> {
             [
                 serde_json::to_string(&self.targets)?,
                 to_js_path(self.dist_path),
-                self.dev_mode.to_string(),
+                self.mode.as_str().to_owned(),
             ],
         ) {
             Ok(_) => Ok(()),
@@ -110,16 +110,55 @@ mod tests {
         let _metacall = initialize().unwrap();
         let targets = HashMap::from([("pages/home".to_owned(), "./tests/home.js".to_owned())]);
 
-        match WebBundler::new(&targets, "tests/dist", false) {
-            Ok(bundler) => {
-                assert!(bundler.exec().is_ok());
-                assert!(Path::new("tests/dist/pages/home.js").exists());
-            }
-            Err(err) => {
-                panic!("BUNDLING TEST FAILED: {err:?}",)
+        let dev_dir = Path::new("tests/dist-mode-dev");
+        let prod_dir = Path::new("tests/dist-mode-prod");
+        for dir in [dev_dir, prod_dir] {
+            if dir.exists() {
+                std::fs::remove_dir_all(dir).unwrap();
             }
         }
+
+        WebBundler::new(&targets, "tests/dist", BuildMode::Production)
+            .unwrap()
+            .exec()
+            .unwrap();
+        assert!(Path::new("tests/dist/pages/home.js").exists());
+
+        WebBundler::new(&targets, &dev_dir.to_str().unwrap(), BuildMode::Development)
+            .unwrap()
+            .exec()
+            .unwrap();
+        WebBundler::new(&targets, &prod_dir.to_str().unwrap(), BuildMode::Production)
+            .unwrap()
+            .exec()
+            .unwrap();
+
+        let dev_js = std::fs::read_to_string(dev_dir.join("pages/home.js")).unwrap();
+        let prod_js = std::fs::read_to_string(prod_dir.join("pages/home.js")).unwrap();
+
+        assert!(
+            dev_dir.join("pages/home.js.map").exists(),
+            "development mode must emit a source map"
+        );
+        assert!(
+            !prod_dir.join("pages/home.js.map").exists(),
+            "production mode must not emit a source map"
+        );
+        assert!(
+            dev_js.lines().count() > 1,
+            "development bundle must not be minified"
+        );
+        assert!(
+            prod_js.lines().count() < dev_js.lines().count(),
+            "production bundle must be minified"
+        );
+        assert!(dev_js.contains("sourceMappingURL"));
+        assert!(!prod_js.contains("sourceMappingURL"));
+
         clean();
+        for dir in [dev_dir, prod_dir] {
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]
@@ -127,7 +166,7 @@ mod tests {
         clean();
         let targets = HashMap::from([("invalid_path.tsx".to_owned(), "invalid_path".to_owned())]);
 
-        let bundler = WebBundler::new(&targets, "tests/dist", false);
+        let bundler = WebBundler::new(&targets, "tests/dist", BuildMode::Production);
         assert!(bundler.is_err());
     }
 }

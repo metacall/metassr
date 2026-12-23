@@ -28,14 +28,12 @@ pub struct PagesGenerator {
 impl PagesGenerator {
     pub fn new<S: AsRef<OsStr> + ?Sized>(
         targets: Targets,
-        head_path: &S,
         dist_path: &S,
         cache_dir: CacheDir,
-        dev_mode: bool,
     ) -> Result<Self> {
         let dist_path_buf = PathBuf::from(dist_path.as_ref());
         let dist = DistDir::new(dist_path)?.analyze()?;
-        let head = HeadRenderer::new(&head_path, cache_dir.clone(), dev_mode).render(false)?;
+        let head = HeadRenderer::new(cache_dir.clone()).render()?;
         let server_pages_dir = dist_path_buf.join("server").join("pages");
 
         let output = MultiRenderExec::new(targets.ready_for_exec(&dist_path_buf))?.exec()?;

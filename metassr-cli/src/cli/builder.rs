@@ -11,41 +11,77 @@ use metassr_build::{
     client::ClientBuilder, server::BuildingType, server::ServerSideBuilder, DuplicateRoutesPolicy,
 };
 use metassr_bundler::WebBundler;
+use metassr_utils::build_mode::BuildMode;
 
 use std::time::Instant;
 
 use tracing::{error, info};
 
-pub struct Builder {
-    out_dir: String,
-    _type: BuildingType,
-    duplicate_routes_policy: DuplicateRoutesPolicy,
+/// High-level intent for a build: what to build, where, and in which mode.
+///
+/// [`BuildContext::reduce`] turns this into a concrete [`BuildPlan`] so the
+/// executor does not need to reconstruct mode-dependent policies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildContext {
+    pub build_type: BuildingType,
+    pub out_dir: String,
+    pub mode: BuildMode,
 }
 
-impl Builder {
-    pub fn new(_type: BuildingType, out_dir: String) -> Self {
+impl BuildContext {
+    pub fn production(build_type: BuildingType, out_dir: String) -> Self {
         Self {
+            build_type,
             out_dir,
-            _type,
-            duplicate_routes_policy: DuplicateRoutesPolicy::Error,
+            mode: BuildMode::Production,
         }
     }
 
-    /// Set how API routes claiming the same path are handled.
-    pub fn with_duplicate_routes_policy(mut self, policy: DuplicateRoutesPolicy) -> Self {
-        self.duplicate_routes_policy = policy;
-        self
+    pub fn development(build_type: BuildingType, out_dir: String) -> Self {
+        Self {
+            build_type,
+            out_dir,
+            mode: BuildMode::Development,
+        }
+    }
+
+    fn reduce(&self) -> BuildPlan {
+        BuildPlan {
+            build_type: self.build_type,
+            out_dir: self.out_dir.clone(),
+            mode: self.mode,
+            duplicate_routes_policy: self.mode.duplicate_routes_policy(),
+        }
+    }
+}
+
+struct BuildPlan {
+    build_type: BuildingType,
+    out_dir: String,
+    mode: BuildMode,
+    duplicate_routes_policy: DuplicateRoutesPolicy,
+}
+
+pub struct Builder {
+    context: BuildContext,
+}
+
+impl Builder {
+    pub fn new(context: BuildContext) -> Self {
+        Self { context }
     }
 }
 
 impl Exec for Builder {
     fn exec(&self) -> anyhow::Result<()> {
+        let plan = self.context.reduce();
+
         let _metacall = initialize().unwrap();
         let instant = Instant::now();
 
         let cwd = current_dir()?;
 
-        validate_api_routes(&cwd, self.duplicate_routes_policy).map_err(|e| {
+        validate_api_routes(&cwd, plan.duplicate_routes_policy).map_err(|e| {
             error!(
                 target = "builder",
                 message = format!("API routes validation failed: {e}")
@@ -53,7 +89,7 @@ impl Exec for Builder {
             e
         })?;
 
-        validate_page_routes(&cwd, self.duplicate_routes_policy).map_err(|e| {
+        validate_page_routes(&cwd, plan.duplicate_routes_policy).map_err(|e| {
             error!(
                 target = "builder",
                 message = format!("Page routes validation failed: {e}")
@@ -61,8 +97,8 @@ impl Exec for Builder {
             e
         })?;
 
-        let client_builder = ClientBuilder::new("", &self.out_dir, false)?;
-        let server_builder = ServerSideBuilder::new("", &self.out_dir, self._type, false)?;
+        let client_builder = ClientBuilder::new("", &plan.out_dir, plan.mode)?;
+        let server_builder = ServerSideBuilder::new("", &plan.out_dir, plan.build_type, plan.mode)?;
 
         // Generate targets for both client and server
         let client_targets = client_builder.generate_targets().map_err(|e| {
@@ -87,7 +123,7 @@ impl Exec for Builder {
 
         {
             let instant = Instant::now();
-            let bundler = WebBundler::new(&combined_targets, &self.out_dir, false)?;
+            let bundler = WebBundler::new(&combined_targets, &plan.out_dir, plan.mode)?;
             if let Err(e) = bundler.exec() {
                 error!(
                     target = "builder",
@@ -154,5 +190,33 @@ mod tests {
     #[test]
     fn parse_unsupported_option_returns_err() {
         assert!("csr".parse::<BuildingType>().is_err());
+    }
+
+    #[test]
+    fn development_context_reduces_to_development_settings() {
+        let plan = BuildContext::development(BuildingType::ServerSideRendering, "dist".to_string())
+            .reduce();
+
+        assert_eq!(plan.build_type, BuildingType::ServerSideRendering);
+        assert_eq!(plan.out_dir, "dist");
+        assert_eq!(plan.mode, metassr_utils::build_mode::BuildMode::Development);
+        assert!(matches!(
+            plan.duplicate_routes_policy,
+            DuplicateRoutesPolicy::Warn
+        ));
+    }
+
+    #[test]
+    fn production_context_reduces_to_production_settings() {
+        let plan = BuildContext::production(BuildingType::StaticSiteGeneration, "out".to_string())
+            .reduce();
+
+        assert_eq!(plan.build_type, BuildingType::StaticSiteGeneration);
+        assert_eq!(plan.out_dir, "out");
+        assert_eq!(plan.mode, metassr_utils::build_mode::BuildMode::Production);
+        assert!(matches!(
+            plan.duplicate_routes_policy,
+            DuplicateRoutesPolicy::Error
+        ));
     }
 }

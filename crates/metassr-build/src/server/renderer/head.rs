@@ -3,39 +3,24 @@ use dunce;
 use lazy_static::lazy_static;
 use metacall::{load, metacall_no_arg};
 use metassr_utils::{cache_dir::CacheDir, checker::CheckerState, js_path::to_js_path};
-use std::{collections::HashMap, ffi::OsStr, path::PathBuf, sync::Mutex};
-
-use metassr_bundler::WebBundler;
+use std::{collections::HashMap, path::PathBuf, sync::Mutex};
 
 lazy_static! {
     static ref IS_HEAD_SCRIPT_LOADED: Mutex<CheckerState> = Mutex::new(CheckerState::default());
 }
 
 pub struct HeadRenderer {
-    path: PathBuf,
     cache_dir: CacheDir,
-    dev_mode: bool,
 }
 
 impl HeadRenderer {
-    pub fn new<S>(path: &S, cache_dir: CacheDir, dev_mode: bool) -> Self
-    where
-        S: AsRef<OsStr> + ?Sized,
-    {
-        Self {
-            path: PathBuf::from(path),
-            cache_dir,
-            dev_mode,
-        }
+    pub fn new(cache_dir: CacheDir) -> Self {
+        Self { cache_dir }
     }
 
-    pub fn render(&mut self, bundler: bool) -> Result<String> {
+    pub fn render(&mut self) -> Result<String> {
         let mut guard = IS_HEAD_SCRIPT_LOADED.lock().unwrap();
         if !guard.is_true() {
-            if bundler {
-                self.bundle()?;
-            }
-
             // Load the bundled head from dist/server/head.js (esbuild output location)
             let bundle_path = self
                 .cache_dir
@@ -54,47 +39,6 @@ impl HeadRenderer {
             Err(e) => Err(anyhow!("Couldn't render head: {e:?}")),
             Ok(out) => Ok(out),
         }
-    }
-
-    fn bundle(&mut self) -> Result<()> {
-        let bundling_targets = self.bundling_target()?;
-        let bundler = WebBundler::new(&bundling_targets, self.cache_dir.path(), self.dev_mode)?;
-
-        if let Err(e) = bundler.exec() {
-            return Err(anyhow!("Cannot bundle head: {e}"));
-        }
-        Ok(())
-    }
-
-    fn script(&self) -> Result<String> {
-        let script = format!(
-            r#"
-import Head from "{}"
-import {{ renderToString }} from "react-dom/server"
-import React from "react"
-
-export function render_head() {{
-    return renderToString(<Head />);
-}}
-
-                "#,
-            to_js_path(&dunce::canonicalize(&self.path)?)
-        );
-        Ok(script)
-    }
-
-    fn bundling_target(&mut self) -> Result<HashMap<String, String>> {
-        let path = self
-            .cache_dir
-            .insert("head.js", self.script()?.as_bytes())?;
-        let name = PathBuf::from(path.clone().file_name().unwrap())
-            .with_extension("")
-            .to_str()
-            .unwrap()
-            .to_string();
-        let fullpath = to_js_path(&dunce::canonicalize(&path)?);
-
-        Ok(HashMap::from([(name, fullpath)]))
     }
 
     /// Generates the head bundling target for inclusion in a combined build.
