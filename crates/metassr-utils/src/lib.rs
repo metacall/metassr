@@ -1,5 +1,7 @@
 #![doc = include_str!("../README.md")]
 
+pub mod build_mode;
+
 /// This module provides utilities for managing cache directories, creating files, and handling their contents.
 ///
 /// This is useful for caching purposes where files are written and

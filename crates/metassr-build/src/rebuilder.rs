@@ -13,7 +13,7 @@ use crate::{
 use anyhow::{anyhow, Result};
 use metassr_api_handler::{scanner::tag_for_path, ApiRoutes};
 use metassr_bundler::WebBundler;
-use metassr_utils::ansi::ansi_regex;
+use metassr_utils::{ansi::ansi_regex, build_mode::BuildMode};
 use metassr_watcher::utils::*;
 use tokio::sync::broadcast;
 
@@ -263,8 +263,9 @@ impl Rebuilder {
             .to_str()
             .ok_or_else(|| anyhow!("Invalid output path"))?;
 
-        let client_builder = ClientBuilder::new("", out_dir, true)?;
-        let server_builder = ServerSideBuilder::new("", out_dir, self.building_type, true)?;
+        let client_builder = ClientBuilder::new("", out_dir, BuildMode::Development)?;
+        let server_builder =
+            ServerSideBuilder::new("", out_dir, self.building_type, BuildMode::Development)?;
 
         // Generate targets for both client and server
         let client_targets = client_builder.generate_targets()?;
@@ -276,7 +277,7 @@ impl Rebuilder {
 
         {
             let instant = Instant::now();
-            let bundler = WebBundler::new(&combined_targets, out_dir, true)?;
+            let bundler = WebBundler::new(&combined_targets, out_dir, BuildMode::Development)?;
             if let Err(e) = bundler.exec() {
                 let msg = format!("Bundling failed: {e}");
                 let clean_log_msg = ansi_regex().replace_all(&msg, "").to_string();

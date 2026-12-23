@@ -157,7 +157,7 @@ async fn main() -> Result<()> {
 
             tracing::debug!("command build Out dir: {:?}", out_dir);
 
-            cli::Builder::new(build_type, out_dir).exec()?;
+            cli::Builder::new(cli::BuildContext::production(build_type, out_dir)).exec()?;
         }
         Commands::Start { port, serve } => {
             let port = port

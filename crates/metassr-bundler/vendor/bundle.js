@@ -18,11 +18,11 @@ function safelyParseJSON(json) {
  * Bundles web resources using esbuild (synchronous).
  * @param {Object|string} entry - The entry point(s) as JSON: {"name": "path", ...}
  * @param {string} dist - The distribution path where bundled files will be output.
- * @param {string} devMode - "true" for development mode (no minification, sourcemaps enabled).
+ * @param {string} mode - "development" or "production".
  * @returns {number} 0 on success.
  */
-function webBundling(entry, dist, devMode) {
-    const isDev = devMode === 'true';
+function webBundling(entry, dist, mode) {
+    const isDev = mode === 'development';
     const entries = safelyParseJSON(entry) || entry;
 
     // esbuild expects entryPoints as { outName: inputPath }

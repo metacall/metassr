@@ -7,11 +7,9 @@ use tokio::sync::broadcast;
 use anyhow::{Context, Result};
 
 use crate::cli::traits::Exec;
-use crate::cli::{Builder, BuildingType};
+use crate::cli::{BuildContext, Builder, BuildingType};
 use metassr_build::rebuilder::{RebuildType, Rebuilder};
-use metassr_build::{
-    client::ClientBuilder, server::ServerSideBuilder, traits::Build, DuplicateRoutesPolicy,
-};
+
 use metassr_server::{RunningType, Server, ServerConfigs};
 use metassr_utils::ansi::ansi_regex;
 use metassr_watcher::FileWatcher;
@@ -150,9 +148,11 @@ impl Dev {
 
 impl AsyncExec for Dev {
     async fn exec(&self) -> Result<()> {
-        Builder::new(self.build_type, self.out_dir.clone())
-            .with_duplicate_routes_policy(DuplicateRoutesPolicy::Warn)
-            .exec()?;
+        Builder::new(BuildContext::development(
+            self.build_type,
+            self.out_dir.clone(),
+        ))
+        .exec()?;
 
         self.setup_watcher()?;
 
@@ -161,33 +161,6 @@ impl AsyncExec for Dev {
 
         let cache_dir = current.join("dist/cache/pages");
         debug!("Checking cache directory: {:?}", cache_dir);
-
-        // perform an initial build pass to catch any pre existing errors
-        // client build
-        if let Err(e) = ClientBuilder::new("", &self.out_dir, true)?.build() {
-            // exec() now propagates the bundling error through its return value,
-            // so e already contains the full compilation error message.
-            let err_msg = format!("Client-side build failed: {}", e);
-            let clean_log_msg = ansi_regex().replace_all(&err_msg, "");
-
-            error!(
-                "Initial build failed, caching error for overlay: {}",
-                clean_log_msg
-            );
-            self.rebuilder.set_last_errors(vec![err_msg]);
-        } else {
-            // server build
-            let stype = self.rebuilder.building_type();
-            if let Err(e) = ServerSideBuilder::new("", &self.out_dir, stype, true)?.build() {
-                let err_msg = format!("Server build failed: {}", e);
-                let clean_log_msg = ansi_regex().replace_all(&err_msg, "");
-                error!(
-                    "Initial build failed, caching error for overlay: {}",
-                    clean_log_msg
-                );
-                self.rebuilder.set_last_errors(vec![err_msg]);
-            }
-        }
 
         self.handle_file_changes().await?;
 

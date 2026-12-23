@@ -15,7 +15,7 @@ use metassr_fs_analyzer::{
     src_dir::{special_entries, SourceDir},
     DirectoryAnalyzer,
 };
-use metassr_utils::cache_dir::CacheDir;
+use metassr_utils::{build_mode::BuildMode, cache_dir::CacheDir};
 
 use pages_generator::PagesGenerator;
 use renderer::head::HeadRenderer;
@@ -68,7 +68,7 @@ pub struct ServerSideBuilder {
     src_path: PathBuf,
     dist_path: PathBuf,
     building_type: BuildingType,
-    dev_mode: bool,
+    mode: BuildMode,
 }
 
 impl ServerSideBuilder {
@@ -76,7 +76,7 @@ impl ServerSideBuilder {
         root: &S,
         dist_dir: &str,
         building_type: BuildingType,
-        dev_mode: bool,
+        mode: BuildMode,
     ) -> Result<Self>
     where
         S: AsRef<OsStr> + ?Sized,
@@ -95,7 +95,7 @@ impl ServerSideBuilder {
             src_path,
             dist_path,
             building_type,
-            dev_mode,
+            mode,
         })
     }
 }
@@ -139,7 +139,7 @@ impl ServerSideBuilder {
     }
 
     /// Runs post-bundle processing: manifest generation, head loading, and SSG pages.
-    /// Head is already bundled by the combined build, so we just load it (bundler=false).
+    /// Head is already bundled by the combined build, so we just load it.
     pub fn finish_build(&self, state: ServerBuildState) -> Result<()> {
         let dist = DistDir::new(&self.dist_path)?.analyze()?;
 
@@ -153,25 +153,13 @@ impl ServerSideBuilder {
         manifest.write(&self.dist_path.clone())?;
 
         // Head was already bundled in the combined esbuild call, just load it
-        if let Err(e) = HeadRenderer::new(
-            &manifest.global.head,
-            state.cache_dir.clone(),
-            self.dev_mode,
-        )
-        .render(false)
-        {
+        if let Err(e) = HeadRenderer::new(state.cache_dir.clone()).render() {
             return Err(anyhow!("Couldn't render head: {e}"));
         }
 
         if self.building_type == BuildingType::StaticSiteGeneration {
-            if let Err(e) = PagesGenerator::new(
-                state.targets,
-                &state.head,
-                &self.dist_path,
-                state.cache_dir,
-                self.dev_mode,
-            )?
-            .generate()
+            if let Err(e) =
+                PagesGenerator::new(state.targets, &self.dist_path, state.cache_dir)?.generate()
             {
                 return Err(anyhow!("Couldn't generate pages: {e}"));
             }
@@ -185,7 +173,7 @@ impl Build for ServerSideBuilder {
     fn build(&self) -> Result<Self::Output> {
         let state = self.generate_targets()?;
 
-        let bundler = WebBundler::new(&state.bundling_targets, &self.dist_path, self.dev_mode)?;
+        let bundler = WebBundler::new(&state.bundling_targets, &self.dist_path, self.mode)?;
         if let Err(e) = bundler.exec() {
             return Err(anyhow!("Bundling failed: {e}"));
         }
