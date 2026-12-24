@@ -56,16 +56,35 @@ impl HtmlBuilder {
             .collect::<Vec<String>>()
             .join("");
 
-        HtmlOutput::from(
-            &self
-                .template
-                .to_string()
-                .replace(LANG_TAG, &self.props.lang)
-                .replace(HEAD_TAG, &self.props.head)
-                .replace(BODY_TAG, &self.props.body)
-                .replace(SCRIPTS_TAG, &scripts)
-                .replace(STYLES_TAG, &styles),
-        )
+        let replacements = [
+            (LANG_TAG, self.props.lang.as_str()),
+            (HEAD_TAG, self.props.head.as_str()),
+            (BODY_TAG, self.props.body.as_str()),
+            (SCRIPTS_TAG, scripts.as_str()),
+            (STYLES_TAG, styles.as_str()),
+        ];
+        let template = self.template.to_string();
+        let mut remaining = template.as_str();
+        let mut html = String::with_capacity(template.len());
+
+        while let Some(start) = remaining.find('%') {
+            html.push_str(&remaining[..start]);
+            remaining = &remaining[start..];
+
+            if let Some((tag, value)) = replacements
+                .iter()
+                .find(|(tag, _)| remaining.starts_with(tag))
+            {
+                html.push_str(value);
+                remaining = &remaining[tag.len()..];
+            } else {
+                html.push('%');
+                remaining = &remaining[1..];
+            }
+        }
+
+        html.push_str(remaining);
+        HtmlOutput(html)
     }
 }
 
@@ -100,6 +119,33 @@ mod tests {
         assert!(html.contains("<script src=\"react.js\">"));
         assert!(html.contains("<link rel=\"stylesheet\" href=\"style.css\">"));
         assert!(html.contains("lang=\"en\""));
+    }
+
+    #[test]
+    fn generating_html_preserves_placeholder_text_in_rendered_content() {
+        let head = "<title>How to use %BODY% and %STYLES%</title>";
+        let body = r#"<p>Use %SCRIPTS% in the template.</p><script type="application/json">{"query":{"q":"%SCRIPTS%"}}</script>"#;
+        let props = HtmlPropsBuilder::new()
+            .head(head)
+            .body(body)
+            .scripts(vec!["main.js".to_owned()])
+            .styles(vec!["style.css".to_owned()])
+            .build();
+        let html = HtmlBuilder::new(HtmlTemplate::default(), props)
+            .generate()
+            .to_string();
+
+        assert!(html.contains(head), "{html}");
+        assert!(html.contains(body), "{html}");
+        assert_eq!(
+            html.matches(r#"<script src="main.js"></script>"#).count(),
+            1
+        );
+        assert_eq!(
+            html.matches(r#"<link rel="stylesheet" href="style.css">"#)
+                .count(),
+            1
+        );
     }
 
     #[test]
