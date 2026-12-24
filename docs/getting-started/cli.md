@@ -41,7 +41,7 @@ These options can be used with any command to modify the behavior of the MetaSSR
 - **`--out-dir`** *(default: `dist`)*  
   Output directory used by `build`, `start`, and `dev`. Can be passed before or after the subcommand. `METASSR_OUT_DIR` sets the same value.
 
-> **Configuration file (`metassr.toml`):** If `metassr.toml` exists in the project root, the CLI reads it and uses its values for any option you didn't pass on the command line. Priorities are: CLI flag → `METASSR_OUT_DIR` → top-level `out_dir` → built-in default, so CLI flags always win. `[build].out_dir` is still read if the top-level key is missing, and prints a deprecation warning.
+> **Configuration file (`metassr.toml`):** If `metassr.toml` exists in the project root, the CLI reads it and uses its values for any option you didn't pass on the command line. Priorities are: CLI flag → `METASSR_OUT_DIR` → top-level `out_dir` → built-in default, so CLI flags always win.
 
 ---
 

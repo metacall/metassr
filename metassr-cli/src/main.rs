@@ -55,7 +55,7 @@ const OUT_DIR_ENV: &str = "METASSR_OUT_DIR";
 /// Resolve the output directory used by `build`, `start`, and `dev`.
 ///
 /// Priority: CLI `--out-dir`, then `METASSR_OUT_DIR`, then top-level
-/// `out_dir` in `metassr.toml`, then deprecated `[build].out_dir`, then `dist`.
+/// `out_dir` in `metassr.toml`, then `dist`.
 fn resolve_out_dir(cli_out_dir: Option<&str>, config: &Option<MetaSSRConfig>) -> String {
     if let Some(dir) = cli_out_dir.filter(|dir| !dir.is_empty()) {
         return dir.to_string();
@@ -68,14 +68,6 @@ fn resolve_out_dir(cli_out_dir: Option<&str>, config: &Option<MetaSSRConfig>) ->
     }
 
     if let Some(dir) = config.as_ref().and_then(|config| config.out_dir.as_deref()) {
-        return dir.to_string();
-    }
-
-    if let Some(dir) = config
-        .as_ref()
-        .and_then(|config| config.build.as_ref())
-        .and_then(|build| build.out_dir.as_deref())
-    {
         return dir.to_string();
     }
 
@@ -247,7 +239,6 @@ mod tests {
         let mut config = empty_config();
         config.build = Some(BuildConfig {
             r#type: value.map(str::to_owned),
-            out_dir: None,
         });
         Some(config)
     }
@@ -298,15 +289,6 @@ mod tests {
         Some(config)
     }
 
-    fn config_with_legacy_build_out_dir(out_dir: &str) -> Option<MetaSSRConfig> {
-        let mut config = empty_config();
-        config.build = Some(BuildConfig {
-            r#type: None,
-            out_dir: Some(out_dir.to_owned()),
-        });
-        Some(config)
-    }
-
     #[test]
     fn missing_out_dir_defaults_to_dist() {
         let _guard = ENV_LOCK.lock().unwrap();
@@ -326,26 +308,10 @@ mod tests {
     }
 
     #[test]
-    fn deprecated_build_out_dir_is_still_read() {
+    fn removed_build_out_dir_is_ignored() {
         let _guard = ENV_LOCK.lock().unwrap();
         std::env::remove_var(OUT_DIR_ENV);
-        assert_eq!(
-            resolve_out_dir(None, &config_with_legacy_build_out_dir("legacy-out")),
-            "legacy-out"
-        );
-    }
-
-    #[test]
-    fn top_level_out_dir_wins_over_deprecated_build_out_dir() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        std::env::remove_var(OUT_DIR_ENV);
-        let mut config = empty_config();
-        config.out_dir = Some("top-out".to_owned());
-        config.build = Some(BuildConfig {
-            r#type: None,
-            out_dir: Some("legacy-out".to_owned()),
-        });
-        assert_eq!(resolve_out_dir(None, &Some(config)), "top-out");
+        assert_eq!(resolve_out_dir(None, &config_with_build_type(None)), "dist");
     }
 
     #[test]

@@ -13,7 +13,7 @@ const KNOWN_KEYS: &[&str] = &[
     "plugins",
 ];
 
-const BUILD_KEYS: &[&str] = &["type", "out_dir"];
+const BUILD_KEYS: &[&str] = &["type"];
 const SERVER_KEYS: &[&str] = &["port"];
 const DEBUG_KEYS: &[&str] = &["mode", "log_file"];
 const DEV_KEYS: &[&str] = &["hmr", "server_port", "ws_port"];
@@ -76,7 +76,6 @@ pub struct MetaSSRConfig {
 #[derive(Debug, Deserialize)]
 pub struct BuildConfig {
     pub r#type: Option<String>,
-    pub out_dir: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -112,16 +111,6 @@ impl MetaSSRConfig {
         }
 
         let config: MetaSSRConfig = toml::from_str(&content)?;
-        if config
-            .build
-            .as_ref()
-            .and_then(|build| build.out_dir.as_ref())
-            .is_some()
-        {
-            println!(
-                "warning: metassr.toml: [build].out_dir is deprecated; set out_dir at the top level"
-            );
-        }
         Ok(Some(config))
     }
 }
@@ -181,7 +170,7 @@ port = 8080
     }
 
     #[test]
-    fn load_deprecated_build_out_dir() {
+    fn load_ignores_removed_build_out_dir() {
         let dir = tempfile::TempDir::new().unwrap();
         fs::write(
             dir.path().join("metassr.toml"),
@@ -189,10 +178,21 @@ port = 8080
         )
         .unwrap();
         let config = MetaSSRConfig::load(dir.path()).unwrap().unwrap();
-        assert_eq!(
-            config.build.as_ref().unwrap().out_dir.as_deref(),
-            Some("legacy-out")
-        );
+        assert!(config.out_dir.is_none());
+        assert!(config.build.is_some());
+    }
+
+    #[test]
+    fn reports_removed_build_out_dir_as_unknown() {
+        let table: toml::Table = r#"
+[build]
+type = "ssr"
+out_dir = "legacy-out"
+"#
+        .parse()
+        .unwrap();
+
+        assert_eq!(unknown_keys(&table), vec!["build.out_dir"]);
     }
 
     #[test]
