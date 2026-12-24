@@ -66,6 +66,8 @@ pub struct ServerConfigs {
     pub ws_port: u16,
     pub _enable_http_logging: bool,
     pub root_path: PathBuf,
+    /// Directory that `build` / `dev` wrote (default `dist`).
+    pub out_dir: PathBuf,
     pub running_type: RunningType,
     pub mode: ServerMode,
     pub rebuilder: Option<Arc<Rebuilder>>,
@@ -87,13 +89,18 @@ impl Server {
         };
 
         let static_dir = format!("{}/static", self.configs.root_path.to_str().unwrap());
-        let dist_dir = format!("{}/dist", self.configs.root_path.to_str().unwrap());
-        let notfound_page = Box::new(format!(
-            "{}/dist/pages/_notfound/index.html",
-            self.configs.root_path.to_str().unwrap()
-        ));
+        let dist_dir = resolve_dist_dir(&self.configs.root_path, &self.configs.out_dir);
+        let dist_dir_str = dist_dir.to_string_lossy().into_owned();
+        let notfound_page = Box::new(
+            dist_dir
+                .join("pages")
+                .join("_notfound")
+                .join("index.html")
+                .to_string_lossy()
+                .into_owned(),
+        );
 
-        let mut base_router = static_router(Path::new(&static_dir), Path::new(&dist_dir));
+        let mut base_router = static_router(Path::new(&static_dir), &dist_dir);
 
         if let ServerMode::Production = self.configs.mode {
             base_router = base_router.layer(axum::middleware::from_fn(deny_sourcemaps));
@@ -200,7 +207,7 @@ impl Server {
 
         PagesHandler::new(
             &mut app,
-            &dist_dir,
+            &dist_dir_str,
             self.configs.running_type,
             duplicate_policy,
             &self.configs.root_path,
@@ -232,6 +239,16 @@ impl Server {
 
         axum::serve(listener, app.app()).await?;
         Ok(())
+    }
+}
+
+/// Resolve the build output directory relative to the project root.
+/// Absolute `out_dir` values are used as-is.
+pub fn resolve_dist_dir(root_path: &Path, out_dir: &Path) -> PathBuf {
+    if out_dir.is_absolute() {
+        out_dir.to_path_buf()
+    } else {
+        root_path.join(out_dir)
     }
 }
 
@@ -293,14 +310,142 @@ async fn bind_http_listener_with_fallback(start_port: u16) -> Result<TcpListener
 
 #[cfg(test)]
 mod tests {
-    use super::{bind_http_listener_with_fallback, bind_listener, static_router};
+    use super::{bind_http_listener_with_fallback, bind_listener, resolve_dist_dir, static_router};
     use axum::{
         body::Body,
         http::{Request, StatusCode},
     };
+    use std::path::{Path, PathBuf};
     use std::{fs, io::ErrorKind};
     use tokio::net::{TcpListener, TcpStream};
     use tower_service::Service;
+
+    #[test]
+    fn resolve_dist_dir_joins_relative_out_dir_to_the_project_root() {
+        let root = PathBuf::from("/project");
+        assert_eq!(
+            resolve_dist_dir(&root, Path::new("dist")),
+            root.join("dist")
+        );
+        assert_eq!(
+            resolve_dist_dir(&root, Path::new("custom-out")),
+            root.join("custom-out")
+        );
+    }
+
+    #[test]
+    fn resolve_dist_dir_keeps_an_absolute_out_dir() {
+        let root = PathBuf::from("/project");
+        let absolute = if cfg!(windows) {
+            PathBuf::from(r"D:\builds\app")
+        } else {
+            PathBuf::from("/var/app/out")
+        };
+
+        assert_eq!(resolve_dist_dir(&root, &absolute), absolute);
+    }
+
+    async fn unused_port() -> u16 {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        listener.local_addr().unwrap().port()
+    }
+
+    /// Regression for #272: `start` must serve the same custom output directory
+    /// that `build` wrote. A leftover `dist/` must not win.
+    #[tokio::test]
+    async fn start_serves_pages_from_the_same_custom_out_dir() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path();
+
+        let stale_pages = root.join("dist").join("pages");
+        fs::create_dir_all(&stale_pages).unwrap();
+        fs::write(stale_pages.join("index.js"), "stale bundle").unwrap();
+        fs::write(
+            stale_pages.join("index.html"),
+            "<html>stale dist home</html>",
+        )
+        .unwrap();
+
+        let pages_dir = root.join("custom-out").join("pages");
+        fs::create_dir_all(&pages_dir).unwrap();
+        fs::write(pages_dir.join("index.js"), "client bundle").unwrap();
+        fs::write(pages_dir.join("index.html"), "<html>custom-out home</html>").unwrap();
+
+        let port = unused_port().await;
+        let server = super::Server::new(super::ServerConfigs {
+            port,
+            ws_port: 0,
+            _enable_http_logging: false,
+            root_path: root.to_path_buf(),
+            out_dir: PathBuf::from("custom-out"),
+            running_type: super::RunningType::StaticSiteGeneration,
+            mode: super::ServerMode::Production,
+            rebuilder: None,
+        });
+
+        let handle = tokio::spawn(async move { server.run().await });
+
+        let mut response = None;
+        for _ in 0..50 {
+            if let Ok(body) = http_get(port, "/").await {
+                response = Some(body);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+
+        handle.abort();
+        let response = response.expect("server did not start or did not serve the custom out dir");
+        assert!(
+            response.starts_with("HTTP/1.1 200"),
+            "expected 200 from custom-out, got: {response}"
+        );
+        assert!(
+            response.contains("custom-out home"),
+            "start should read pages from custom-out, got: {response}"
+        );
+        assert!(
+            !response.contains("stale dist home"),
+            "start should not serve a leftover dist/, got: {response}"
+        );
+    }
+
+    async fn http_get(port: u16, path: &str) -> Result<String, std::io::Error> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await?;
+        let request =
+            format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).await?;
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).await?;
+        Ok(String::from_utf8_lossy(&buf).into_owned())
+    }
+
+    #[tokio::test]
+    async fn serves_client_bundles_from_a_custom_out_dir() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path();
+        let static_dir = root.join("static");
+        let dist_dir = root.join("custom-out");
+        let pages_dir = dist_dir.join("pages");
+
+        fs::create_dir_all(&pages_dir).unwrap();
+        fs::write(pages_dir.join("index.js"), "client bundle").unwrap();
+
+        let mut app = static_router(&static_dir, &dist_dir);
+
+        let response = Service::call(
+            &mut app,
+            Request::builder()
+                .uri("/dist/pages/index.js")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
 
     #[tokio::test]
     async fn serves_client_bundles_but_not_internal_dist_files() {
