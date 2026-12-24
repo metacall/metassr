@@ -111,6 +111,8 @@ driven by these environment variables:
   request (default `1.0.0-alpha.3`); override it to test a different cutoff.
 - `METASSR_TS_API_SINCE` — the first version to load TypeScript (`.ts`) API
   routes (default `1.0.0-alpha.3`); override it to test a different cutoff.
+- `METASSR_SSR_404_SINCE` — the first CLI expected to render missing SSR routes
+  in place with 404 (provisional default `1.0.0-alpha.3`). Earlier versions redirect.
 - `METASSR_DIST_INTERNALS_SINCE` — the first version to serve only client
   bundles under `/dist`, keeping server bundles, cache and the build manifest
   private (default `1.0.0-alpha.3`); used by both `ssr.sh` and `ssg.sh`.

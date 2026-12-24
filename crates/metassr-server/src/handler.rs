@@ -72,6 +72,29 @@ impl RouteCandidate for PageCandidate {
     }
 }
 
+fn render_page(
+    cell: &RwLock<PageSource>,
+    params: &HashMap<String, String>,
+    query: &HashMap<String, String>,
+    status: StatusCode,
+) -> axum::response::Response {
+    let source = match cell.read() {
+        Ok(guard) => guard.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    };
+
+    match source {
+        PageSource::Static(html) => (status, Html(html)).into_response(),
+        PageSource::Dynamic(renderer) => match renderer.render_with_context(params, query) {
+            Ok(html) => (status, Html(html)).into_response(),
+            Err(e) => {
+                error!("SSR render failed: {e:?}");
+                (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error").into_response()
+            }
+        },
+    }
+}
+
 /// Convert a page manifest key (`#root`, `blog/$article`) to an axum route.
 fn page_route(key: &str) -> String {
     match key {
@@ -189,29 +212,26 @@ impl<'a, S: Clone + Send + Sync + 'static> PagesHandler<'a, S> {
                 move |Query(query): Query<HashMap<String, String>>,
                       Path(params): Path<HashMap<String, String>>| {
                     let cell = Arc::clone(&cell);
-                    async move {
-                        let source = match cell.read() {
-                            Ok(guard) => guard.clone(),
-                            Err(poisoned) => poisoned.into_inner().clone(),
-                        };
-
-                        match source {
-                            PageSource::Static(html) => Html(html).into_response(),
-                            PageSource::Dynamic(renderer) => {
-                                match renderer.render_with_context(&params, &query) {
-                                    Ok(html) => Html(html).into_response(),
-                                    Err(e) => {
-                                        error!("SSR render failed: {e:?}");
-                                        (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
-                                            .into_response()
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    async move { render_page(&cell, &params, &query, StatusCode::OK) }
                 };
 
             self.app.route(&route_path, get(handler));
+        }
+
+        if matches!(self.running_type, RunningType::ServerSideRendering) {
+            // Share the route cell so rebuilds update both handlers.
+            let missing = sources.get("_notfound").cloned();
+            self.app.fallback(
+                move |Query(query): Query<HashMap<String, String>>| async move {
+                    match missing {
+                        Some(cell) => {
+                            render_page(&cell, &HashMap::new(), &query, StatusCode::NOT_FOUND)
+                        }
+                        None => (StatusCode::NOT_FOUND, crate::Fallback::default().to_html())
+                            .into_response(),
+                    }
+                },
+            );
         }
 
         if let Some(mut rx) = rx_opt {
@@ -627,6 +647,101 @@ mod tests {
         .unwrap();
 
         (dist_dir, head_src, cache_dir)
+    }
+
+    #[tokio::test]
+    async fn ssr_missing_route() {
+        init_test_metacall();
+        for custom in [true, false] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let (dist, head, cache) = setup_ssr_dist(tmp.path());
+            let write_pages = |id, marker| {
+                let mut routes = vec![("#root", 23901, "welcome"), ("home", 23903, "home")];
+                if custom {
+                    routes.push(("_notfound", id, marker));
+                }
+                write_ssr_fixture(&dist, &head, &cache, &routes);
+            };
+            if custom {
+                write_page(&dist.join("pages"), "_notfound", "static");
+            }
+            write_pages(23902, "missing");
+            let (rebuild_tx, rebuild_rx) = broadcast::channel(8);
+            let (reload_tx, mut reload_rx) = mpsc::unbounded_channel();
+            let mut router = RouterMut::from(Router::new());
+            let mut handler = PagesHandler::new(
+                &mut router,
+                dist.to_str().unwrap(),
+                RunningType::ServerSideRendering,
+                DuplicateRoutesPolicy::Error,
+                tmp.path(),
+            )
+            .unwrap()
+            .with_rebuild_rx(rebuild_rx)
+            .with_reload_tx(reload_tx);
+            handler.build().unwrap();
+
+            let mut app = router.app();
+            assert_get_contains(&mut app, "/", "welcome:").await;
+            if custom {
+                assert_get_contains(&mut app, "/_notfound", "missing:").await;
+            }
+            let html = get_missing_page(&mut app).await;
+            if !custom {
+                assert!(html.contains("Service not found."), "{html}");
+                continue;
+            }
+
+            let context = html
+                .split_once("<main>missing:")
+                .unwrap()
+                .1
+                .split_once("</main>")
+                .unwrap()
+                .0;
+            let context: serde_json::Value = serde_json::from_str(context).unwrap();
+            assert_eq!(
+                context,
+                serde_json::json!({"params": {}, "query": {"probe": "kept"}})
+            );
+
+            let reload = || {
+                rebuild_tx
+                    .send(RebuildType::Page(PathBuf::from("src/pages/_notfound.tsx")))
+                    .unwrap()
+            };
+            write_pages(23904, "updated");
+            reload();
+            recv_reload(&mut reload_rx, "_notfound").await;
+            assert!(get_missing_page(&mut app).await.contains("<main>updated:"));
+
+            // Load a valid module that fails only when the fallback invokes it.
+            write_pages(23905, "unused");
+            fs::write(
+                dist.join("server/pages/_notfound.js"),
+                "function render_23905(ctx) { throw new Error('forced'); } module.exports = { render_23905 };",
+            ).unwrap();
+            reload();
+            recv_reload(&mut reload_rx, "_notfound").await;
+            let req = Request::builder()
+                .uri("/unknown")
+                .body(Body::empty())
+                .unwrap();
+            let res = Service::call(&mut app, req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    async fn get_missing_page(app: &mut Router) -> String {
+        let req = Request::builder()
+            .uri("/unknown?probe=kept")
+            .body(Body::empty())
+            .unwrap();
+        let res = Service::call(app, req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        assert!(!res.headers().contains_key("location"));
+        let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        String::from_utf8_lossy(&body).into_owned()
     }
 
     async fn assert_get_contains(app: &mut Router, uri: &str, expected: &str) {
