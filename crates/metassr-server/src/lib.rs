@@ -10,11 +10,7 @@ use layers::tracing::{LayerSetup, TracingLayer, TracingLayerOptions};
 
 use anyhow::Result;
 use axum::routing::get;
-use axum::{
-    http::StatusCode,
-    response::{IntoResponse, Redirect},
-    Router,
-};
+use axum::{http::StatusCode, response::IntoResponse, Router};
 use live_reload::LiveReloadServer;
 use metassr_build::rebuilder::Rebuilder;
 use router::RouterMut;
@@ -143,23 +139,18 @@ impl Server {
 
         let mut app = RouterMut::from(base_router);
 
-        match self.configs.running_type {
-            RunningType::StaticSiteGeneration => {
-                let fallback = move || async {
-                    (
-                        StatusCode::NOT_FOUND,
-                        match Path::new(&*notfound_page).exists() {
-                            true => Fallback::from_file(PathBuf::from(*notfound_page)).unwrap(),
-                            false => Fallback::default(),
-                        }
-                        .to_html(),
-                    )
-                };
-                app.fallback(fallback);
-            }
-            RunningType::ServerSideRendering => {
-                app.fallback(|| async { Redirect::to("/_notfound") })
-            }
+        if matches!(self.configs.running_type, RunningType::StaticSiteGeneration) {
+            let fallback = move || async {
+                (
+                    StatusCode::NOT_FOUND,
+                    match Path::new(&*notfound_page).exists() {
+                        true => Fallback::from_file(PathBuf::from(*notfound_page)).unwrap(),
+                        false => Fallback::default(),
+                    }
+                    .to_html(),
+                )
+            };
+            app.fallback(fallback);
         }
 
         // Register API routes from ./src/api/ directory

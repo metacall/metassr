@@ -121,7 +121,22 @@ assert_contains "$BASE_URL/" "<script"  "Script tag injected"
 echo ""
 echo "=== 404 Handling ==="
 assert_status "$BASE_URL/_notfound" 200 "GET /_notfound page exists"
-assert_status "$BASE_URL/nonexistent-route" 303 "GET /nonexistent-route redirects"
+METASSR_SSR_404_SINCE="${METASSR_SSR_404_SINCE:-1.0.0-alpha.3}"
+missing_status=303
+if [ -z "${METASSR_VERSION:-}" ] || \
+   [ "$(printf '%s\n%s\n' "$METASSR_SSR_404_SINCE" "$METASSR_VERSION" | sort -V | head -n1)" = "$METASSR_SSR_404_SINCE" ]; then
+    missing_status=404
+    missing="$BASE_URL/nonexistent-route?probe=kept"
+    assert_status "$missing" 404 "GET /nonexistent-route returns 404"
+    assert_contains "$missing" "404 Page not found" "Custom 404 HTML"
+    assert_contains "$missing" '"query":{"probe":"kept"}' "Original SSR query"
+    if curl -sS -D - -o /dev/null "$missing" | grep -qi '^location:'; then
+        echo "[FAIL] Missing route sent a Location header"
+        FAILED=$((FAILED + 1))
+    fi
+else
+    assert_status "$BASE_URL/nonexistent-route" 303 "Legacy SSR redirect"
+fi
 
 echo ""
 echo "=== Static Files ==="
@@ -137,9 +152,9 @@ if [ -z "${METASSR_VERSION:-}" ] || \
    [ "$(printf '%s\n%s\n' "$METASSR_DIST_INTERNALS_SINCE" "$METASSR_VERSION" | sort -V | head -n1)" = "$METASSR_DIST_INTERNALS_SINCE" ]; then
     assert_status "$BASE_URL/dist/pages/index.js.js"          200 "GET client bundle"
     assert_status "$BASE_URL/dist/pages/index.js.js.map"      404 "GET client bundle source map"
-    assert_status "$BASE_URL/dist/server/pages/root.js"       303 "GET server bundle is not public"
-    assert_status "$BASE_URL/dist/cache/pages/index.server.js" 303 "GET server cache is not public"
-    assert_status "$BASE_URL/dist/manifest.json"              303 "GET build manifest is not public"
+    assert_status "$BASE_URL/dist/server/pages/root.js"       "$missing_status" "GET server bundle is not public"
+    assert_status "$BASE_URL/dist/cache/pages/index.server.js" "$missing_status" "GET server cache is not public"
+    assert_status "$BASE_URL/dist/manifest.json"              "$missing_status" "GET build manifest is not public"
 else
     echo "[SKIP] Dist internals are private (metassr@$METASSR_VERSION predates it)"
 fi
