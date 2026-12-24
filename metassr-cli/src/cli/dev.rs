@@ -138,6 +138,7 @@ impl Dev {
             ws_port: self.ws_port,
             _enable_http_logging: self.allow_http_debug,
             root_path: self.root_path.clone(),
+            out_dir: PathBuf::from(&self.out_dir),
             running_type: RunningType::ServerSideRendering,
             mode: metassr_server::ServerMode::Development,
             rebuilder: Some(rebuilder),
@@ -159,7 +160,7 @@ impl AsyncExec for Dev {
         let current = current_dir()?;
         debug!("Current directory: {:?}", current);
 
-        let cache_dir = current.join("dist/cache/pages");
+        let cache_dir = current.join(&self.out_dir).join("cache/pages");
         debug!("Checking cache directory: {:?}", cache_dir);
 
         // perform an initial build pass to catch any pre existing errors
