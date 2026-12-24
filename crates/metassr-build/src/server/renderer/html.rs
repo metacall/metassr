@@ -133,8 +133,8 @@ mod tests {
             .render()
             .unwrap()
             .to_string();
-        assert!(output.contains(r#"src="/.metassr/pages/about/main.js""#));
-        assert!(output.contains(r#"href="/.metassr/pages/about/style.css""#));
+        assert!(output.contains(r#"src="/_metassr/pages/about/main.js""#));
+        assert!(output.contains(r#"href="/_metassr/pages/about/style.css""#));
     }
 
     #[test]
@@ -148,7 +148,7 @@ mod tests {
             .render()
             .unwrap()
             .to_string();
-        assert!(output.contains(r#"src="/.metassr/pages/index.js""#));
+        assert!(output.contains(r#"src="/_metassr/pages/index.js""#));
     }
 
     #[test]

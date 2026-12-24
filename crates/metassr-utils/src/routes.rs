@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use std::path::{Path, PathBuf};
 
 /// URL prefix for browser bundles served from the build's pages directory.
-pub const CLIENT_ASSET_PREFIX: &str = "/.metassr/pages";
+pub const CLIENT_ASSET_PREFIX: &str = "/_metassr/pages";
 
 /// What to do when two or more files map to the same route shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

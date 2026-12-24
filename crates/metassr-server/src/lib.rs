@@ -324,7 +324,7 @@ mod tests {
         let response = Service::call(
             &mut app,
             Request::builder()
-                .uri("/.metassr/pages/index.js")
+                .uri("/_metassr/pages/index.js")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -337,6 +337,9 @@ mod tests {
             "/dist/server/pages/root.js",
             "/dist/cache/pages/index.server.js",
             "/dist/manifest.json",
+            "/_metassr/server/pages/root.js",
+            "/_metassr/cache/pages/index.server.js",
+            "/_metassr/manifest.json",
         ] {
             let response = Service::call(
                 &mut app,

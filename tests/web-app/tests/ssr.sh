@@ -135,11 +135,17 @@ echo "=== Dist Internals ==="
 METASSR_DIST_INTERNALS_SINCE="${METASSR_DIST_INTERNALS_SINCE:-1.0.0-alpha.3}"
 if [ -z "${METASSR_VERSION:-}" ] || \
    [ "$(printf '%s\n%s\n' "$METASSR_DIST_INTERNALS_SINCE" "$METASSR_VERSION" | sort -V | head -n1)" = "$METASSR_DIST_INTERNALS_SINCE" ]; then
-    assert_status "$BASE_URL/.metassr/pages/index.js.js"          200 "GET client bundle"
-    assert_status "$BASE_URL/.metassr/pages/index.js.js.map"      404 "GET client bundle source map"
-    assert_status "$BASE_URL/dist/server/pages/root.js"       303 "GET server bundle is not public"
-    assert_status "$BASE_URL/dist/cache/pages/index.server.js" 303 "GET server cache is not public"
-    assert_status "$BASE_URL/dist/manifest.json"              303 "GET build manifest is not public"
+    assert_status "$BASE_URL/_metassr/pages/index.js.js"          200 "GET client bundle"
+    assert_status "$BASE_URL/_metassr/pages/index.js.js.map"      404 "GET client bundle source map"
+    # The old public prefix is now available to application routes.
+    assert_status "$BASE_URL/dist/pages/index.js.js"              303 "Old client bundle URL is not served"
+    # Private output is not served at either the build directory or the new URL prefix.
+    assert_status "$BASE_URL/dist/server/pages/root.js"           303 "GET server bundle is not public"
+    assert_status "$BASE_URL/dist/cache/pages/index.server.js"    303 "GET server cache is not public"
+    assert_status "$BASE_URL/dist/manifest.json"                   303 "GET build manifest is not public"
+    assert_status "$BASE_URL/_metassr/server/pages/root.js"        303 "Server bundle is not exposed under /_metassr"
+    assert_status "$BASE_URL/_metassr/cache/pages/index.server.js" 303 "Server cache is not exposed under /_metassr"
+    assert_status "$BASE_URL/_metassr/manifest.json"               303 "Build manifest is not exposed under /_metassr"
 else
     echo "[SKIP] Dist internals are private (metassr@$METASSR_VERSION predates it)"
 fi

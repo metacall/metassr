@@ -4,12 +4,12 @@
 // directory that plain static hosts such as GitHub Pages can serve.
 //
 // MetaSSR emits HTML at dist/pages/<route>/index.html and references assets by
-// site-root absolute URLs (/.metassr/pages/..., /static/...). Its own server does the
+// site-root absolute URLs (/_metassr/pages/..., /static/...). Its own server does the
 // route-to-file mapping at runtime. A static host does not run that code, so
 // this script:
 //
 //   1. flattens dist/pages/<route>/index.html to <out>/<route>/index.html
-//   2. copies the client bundles to <out>/.metassr/pages/
+//   2. copies the client bundles to <out>/_metassr/pages/
 //   3. copies static/ to <out>/static/
 //   4. injects <base href="..."> and prefixes root-absolute asset URLs with the
 //      deploy base path (e.g. /metassr for a GitHub project site)
@@ -29,7 +29,7 @@ const ROOT = process.cwd();
 const DIST = process.env.DIST || "dist";
 const STATIC = process.env.STATIC || "static";
 const OUT = process.env.OUT || "_site";
-const CLIENT_ASSETS = "/.metassr/pages";
+const CLIENT_ASSETS = "/_metassr/pages";
 
 function normalizeBase(raw) {
   const value = (raw || "/").trim();

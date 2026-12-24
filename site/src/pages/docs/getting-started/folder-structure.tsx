@@ -216,8 +216,9 @@ export default function FolderStructure() {
 				optimized assets and code used to render your application on the server.
 			</p>
 			<p>
-				MetaSSR serves client JavaScript and CSS under <code>/.metassr/pages/</code>. Rebuild
-				static exports to update existing asset URLs.
+				MetaSSR serves client JavaScript and CSS under <code>/_metassr/pages/</code>. The
+				build output stays in <code>dist</code>, but the server bundles, cache, and manifest
+				are not exposed under either URL prefix. Rebuild static exports to update existing asset URLs.
 			</p>
 
 			<CodeBlock language="text">
