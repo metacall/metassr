@@ -30,30 +30,56 @@ impl HeadRenderer {
     }
 
     pub fn render(&mut self, bundler: bool) -> Result<String> {
-        let mut guard = IS_HEAD_SCRIPT_LOADED.lock().unwrap();
-        if !guard.is_true() {
-            if bundler {
-                self.bundle()?;
-            }
-
-            // Load the bundled head from dist/server/head.js (esbuild output location)
-            let bundle_path = self
-                .cache_dir
-                .path()
-                .parent()
-                .ok_or_else(|| anyhow!("Cannot resolve dist path from cache dir"))?
-                .join("server")
-                .join("head.js");
-
-            let _ = load::from_single_file(load::Tag::NodeJS, &bundle_path, None);
-            guard.make_true()
-        }
-        drop(guard);
+        self.load_head_script(bundler)?;
 
         match metacall_no_arg::<String>("render_head") {
             Err(e) => Err(anyhow!("Couldn't render head: {e:?}")),
             Ok(out) => Ok(out),
         }
+    }
+
+    /// Loads the bundled head script once per process.
+    ///
+    /// The loaded flag is only set after a successful load. A failed load leaves
+    /// it `false` and returns the error, so the next render retries instead of
+    /// calling `render_head` for the rest of the process lifetime.
+    fn load_head_script(&mut self, bundler: bool) -> Result<()> {
+        let mut guard = IS_HEAD_SCRIPT_LOADED.lock().unwrap();
+        if guard.is_true() {
+            return Ok(());
+        }
+
+        if bundler {
+            self.bundle()?;
+        }
+
+        // Load the bundled head from dist/server/head.js (esbuild output location)
+        let bundle_path = self
+            .cache_dir
+            .path()
+            .parent()
+            .ok_or_else(|| anyhow!("Cannot resolve dist path from cache dir"))?
+            .join("server")
+            .join("head.js");
+
+        if !bundle_path.exists() {
+            guard.make_false();
+            return Err(anyhow!(
+                "Cannot load head script, {} does not exist",
+                bundle_path.display()
+            ));
+        }
+
+        if let Err(e) = load::from_single_file(load::Tag::NodeJS, &bundle_path, None) {
+            guard.make_false();
+            return Err(anyhow!(
+                "Cannot load head script {}: {e:?}",
+                bundle_path.display()
+            ));
+        }
+
+        guard.make_true();
+        Ok(())
     }
 
     fn bundle(&mut self) -> Result<()> {
@@ -122,5 +148,55 @@ export function render_head() {{
 
         // Entry name "server/head" => esbuild outputs to dist/server/head.js (no collision)
         Ok(HashMap::from([("server/head".to_string(), fullpath)]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    use tempfile::tempdir;
+
+    // The loaded flag is process wide, so the tests that touch it run one at a time.
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn renderer_in_temp_dir(dev_mode: bool) -> (tempfile::TempDir, HeadRenderer) {
+        let temp = tempdir().unwrap();
+        let cache_dir = CacheDir::new(&temp.path().join("cache")).unwrap();
+        let head = temp.path().join("_head.tsx");
+        (temp, HeadRenderer::new(&head, cache_dir, dev_mode))
+    }
+
+    #[test]
+    fn failed_load_returns_the_load_error() {
+        let _test_guard = TEST_LOCK.lock().unwrap();
+        IS_HEAD_SCRIPT_LOADED.lock().unwrap().make_false();
+
+        let (_temp, mut renderer) = renderer_in_temp_dir(false);
+
+        let error = renderer.render(false).unwrap_err().to_string();
+        assert!(
+            error.contains("head.js"),
+            "expected the load error, got: {error}"
+        );
+        assert!(!IS_HEAD_SCRIPT_LOADED.lock().unwrap().is_true());
+    }
+
+    #[test]
+    fn failed_load_does_not_block_the_next_render() {
+        let _test_guard = TEST_LOCK.lock().unwrap();
+        IS_HEAD_SCRIPT_LOADED.lock().unwrap().make_false();
+
+        let (_temp, mut renderer) = renderer_in_temp_dir(false);
+
+        assert!(renderer.render(false).is_err());
+        // Before the fix the flag was set by the failed load, so this render
+        // skipped the load and failed on the missing `render_head` instead.
+        let error = renderer.render(false).unwrap_err().to_string();
+        assert!(
+            error.contains("head.js"),
+            "expected the retried load error, got: {error}"
+        );
+        assert!(!IS_HEAD_SCRIPT_LOADED.lock().unwrap().is_true());
     }
 }
