@@ -350,11 +350,21 @@ mod tests {
     }
 
     /// Regression for #272: `start` must serve the same custom output directory
-    /// that `build` wrote, not a hardcoded `dist`.
+    /// that `build` wrote. A leftover `dist/` must not win.
     #[tokio::test]
     async fn start_serves_pages_from_the_same_custom_out_dir() {
         let tmp = tempfile::TempDir::new().unwrap();
         let root = tmp.path();
+
+        let stale_pages = root.join("dist").join("pages");
+        fs::create_dir_all(&stale_pages).unwrap();
+        fs::write(stale_pages.join("index.js"), "stale bundle").unwrap();
+        fs::write(
+            stale_pages.join("index.html"),
+            "<html>stale dist home</html>",
+        )
+        .unwrap();
+
         let pages_dir = root.join("custom-out").join("pages");
         fs::create_dir_all(&pages_dir).unwrap();
         fs::write(pages_dir.join("index.js"), "client bundle").unwrap();
@@ -374,20 +384,28 @@ mod tests {
 
         let handle = tokio::spawn(async move { server.run().await });
 
-        let mut body = None;
+        let mut response = None;
         for _ in 0..50 {
-            if let Ok(response) = http_get(port, "/").await {
-                body = Some(response);
+            if let Ok(body) = http_get(port, "/").await {
+                response = Some(body);
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
 
         handle.abort();
-        let body = body.expect("server did not start or did not serve the custom out dir");
+        let response = response.expect("server did not start or did not serve the custom out dir");
         assert!(
-            body.contains("custom-out home"),
-            "start should read pages from custom-out, got: {body}"
+            response.starts_with("HTTP/1.1 200"),
+            "expected 200 from custom-out, got: {response}"
+        );
+        assert!(
+            response.contains("custom-out home"),
+            "start should read pages from custom-out, got: {response}"
+        );
+        assert!(
+            !response.contains("stale dist home"),
+            "start should not serve a leftover dist/, got: {response}"
         );
     }
 

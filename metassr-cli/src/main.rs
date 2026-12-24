@@ -370,17 +370,6 @@ mod tests {
     }
 
     #[test]
-    fn start_and_build_resolve_the_same_custom_out_dir() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        std::env::remove_var(OUT_DIR_ENV);
-        let config = config_with_top_level_out_dir("custom-out");
-        let build_dir = resolve_out_dir(None, &config);
-        let start_dir = resolve_out_dir(None, &config);
-        assert_eq!(build_dir, "custom-out");
-        assert_eq!(start_dir, build_dir);
-    }
-
-    #[test]
     fn invalid_debug_mode_returns_an_error_instead_of_silently_disabling_debug() {
         let error = debug_mode_from_config(&config_with_debug_mode("typo")).unwrap_err();
         let message = error.to_string();
