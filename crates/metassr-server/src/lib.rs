@@ -253,9 +253,11 @@ pub fn resolve_dist_dir(root_path: &Path, out_dir: &Path) -> PathBuf {
 }
 
 fn static_router(static_dir: &Path, dist_dir: &Path) -> Router {
+    use metassr_utils::routes::CLIENT_ASSET_PREFIX;
+
     Router::new()
         .nest_service("/static", ServeDir::new(static_dir))
-        .nest_service("/dist/pages", ServeDir::new(dist_dir.join("pages")))
+        .nest_service(CLIENT_ASSET_PREFIX, ServeDir::new(dist_dir.join("pages")))
 }
 
 async fn deny_sourcemaps(
@@ -438,7 +440,7 @@ mod tests {
         let response = Service::call(
             &mut app,
             Request::builder()
-                .uri("/dist/pages/index.js")
+                .uri("/_metassr/pages/index.js")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -468,7 +470,7 @@ mod tests {
         let response = Service::call(
             &mut app,
             Request::builder()
-                .uri("/dist/pages/index.js")
+                .uri("/_metassr/pages/index.js")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -477,9 +479,13 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
 
         for path in [
+            "/dist/pages/index.js",
             "/dist/server/pages/root.js",
             "/dist/cache/pages/index.server.js",
             "/dist/manifest.json",
+            "/_metassr/server/pages/root.js",
+            "/_metassr/cache/pages/index.server.js",
+            "/_metassr/manifest.json",
         ] {
             let response = Service::call(
                 &mut app,
