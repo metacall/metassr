@@ -16,7 +16,9 @@
 //! }
 //!
 //! function POST(req) {
-//!     const data = JSON.parse(req.body || "{}");
+//!     // MetaCall passes the request as a JSON-encoded string, so parse it first.
+//!     const reqObj = typeof req === "string" ? JSON.parse(req) : req;
+//!     const data = reqObj.body ? JSON.parse(reqObj.body) : {};
 //!     return JSON.stringify({
 //!         status: 201,
 //!         body: { received: data }

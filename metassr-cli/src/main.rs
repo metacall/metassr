@@ -50,24 +50,41 @@ pub fn build_filter_string(debug_mode: Option<DebugMode>) -> String {
     .to_string()
 }
 
-fn resolve_build(config: &Option<MetaSSRConfig>) -> Result<(String, BuildingType)> {
+const OUT_DIR_ENV: &str = "METASSR_OUT_DIR";
+
+/// Resolve the output directory used by `build`, `start`, and `dev`.
+///
+/// Priority: CLI `--out-dir`, then `METASSR_OUT_DIR`, then top-level
+/// `out_dir` in `metassr.toml`, then `dist`.
+fn resolve_out_dir(cli_out_dir: Option<&str>, config: &Option<MetaSSRConfig>) -> String {
+    if let Some(dir) = cli_out_dir.filter(|dir| !dir.is_empty()) {
+        return dir.to_string();
+    }
+
+    if let Ok(dir) = std::env::var(OUT_DIR_ENV) {
+        if !dir.is_empty() {
+            return dir;
+        }
+    }
+
+    if let Some(dir) = config.as_ref().and_then(|config| config.out_dir.as_deref()) {
+        return dir.to_string();
+    }
+
+    DEFAULT_OUT_DIR.to_string()
+}
+
+fn resolve_build_type(config: &Option<MetaSSRConfig>) -> Result<BuildingType> {
     let build: Option<&BuildConfig> = config.as_ref().and_then(|c| c.build.as_ref());
 
-    let out_dir = build
-        .and_then(|b| b.out_dir.as_deref())
-        .unwrap_or(DEFAULT_OUT_DIR)
-        .to_string();
-
-    let build_type = match build.and_then(|build| build.r#type.as_deref()) {
+    match build.and_then(|build| build.r#type.as_deref()) {
         Some(value) => value.parse::<cli::BuildingType>().map_err(|_| {
             anyhow!(
                 "metassr.toml: invalid value \"{value}\" for build.type; expected \"ssr\" or \"ssg\""
             )
-        })?,
-        None => cli::BuildingType::ServerSideRendering,
-    };
-
-    Ok((out_dir, build_type))
+        }),
+        None => Ok(cli::BuildingType::ServerSideRendering),
+    }
 }
 
 #[tokio::main]
@@ -146,13 +163,11 @@ async fn main() -> Result<()> {
         set_var("METACALL_DEBUG", "1");
     }
 
+    let out_dir = resolve_out_dir(args.out_dir.as_deref(), &config);
+
     match commands {
-        Commands::Build {
-            out_dir,
-            build_type,
-        } => {
-            let (config_out_dir, config_build_type) = resolve_build(&config)?;
-            let out_dir = out_dir.unwrap_or(config_out_dir);
+        Commands::Build { build_type } => {
+            let config_build_type = resolve_build_type(&config)?;
             let build_type = build_type.unwrap_or(config_build_type);
 
             tracing::debug!("command build Out dir: {:?}", out_dir);
@@ -164,24 +179,22 @@ async fn main() -> Result<()> {
                 .or_else(|| config.as_ref().and_then(|c| c.server.as_ref()?.port))
                 .unwrap_or(DEFAULT_PORT);
 
-            cli::Runner::new(port, serve, allow_http_debug)
+            cli::Runner::new(port, serve, allow_http_debug, out_dir)
                 .exec()
                 .await?;
         }
         Commands::Dev {
             port,
             ws_port,
-            out_dir,
             build_type,
         } => {
-            let (config_out_dir, config_build_type) = resolve_build(&config)?;
+            let config_build_type = resolve_build_type(&config)?;
             let port = port
                 .or_else(|| config.as_ref().and_then(|c| c.dev.as_ref()?.server_port))
                 .unwrap_or(DEFAULT_PORT);
             let ws_port = ws_port
                 .or_else(|| config.as_ref().and_then(|c| c.dev.as_ref()?.ws_port))
                 .unwrap_or(DEFAULT_DEV_WS_PORT);
-            let out_dir = out_dir.unwrap_or(config_out_dir);
             let build_type = build_type.unwrap_or(config_build_type);
 
             cli::Dev::new(
@@ -204,13 +217,14 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
-    fn config_with_build_type(value: Option<&str>) -> Option<MetaSSRConfig> {
-        Some(MetaSSRConfig {
-            build: Some(BuildConfig {
-                r#type: value.map(str::to_owned),
-                out_dir: None,
-            }),
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn empty_config() -> MetaSSRConfig {
+        MetaSSRConfig {
+            out_dir: None,
+            build: None,
             server: None,
             debug: None,
             dev: None,
@@ -218,28 +232,29 @@ mod tests {
             images: None,
             lint: None,
             plugins: None,
-        })
+        }
+    }
+
+    fn config_with_build_type(value: Option<&str>) -> Option<MetaSSRConfig> {
+        let mut config = empty_config();
+        config.build = Some(BuildConfig {
+            r#type: value.map(str::to_owned),
+        });
+        Some(config)
     }
 
     fn config_with_debug_mode(value: &str) -> Option<MetaSSRConfig> {
-        Some(MetaSSRConfig {
-            build: None,
-            server: None,
-            debug: Some(metassr_config::DebugConfig {
-                mode: Some(value.to_owned()),
-                log_file: None,
-            }),
-            dev: None,
-            middleware: None,
-            images: None,
-            lint: None,
-            plugins: None,
-        })
+        let mut config = empty_config();
+        config.debug = Some(metassr_config::DebugConfig {
+            mode: Some(value.to_owned()),
+            log_file: None,
+        });
+        Some(config)
     }
 
     #[test]
     fn invalid_build_type_returns_an_error_instead_of_defaulting_to_ssr() {
-        let error = resolve_build(&config_with_build_type(Some("typo"))).unwrap_err();
+        let error = resolve_build_type(&config_with_build_type(Some("typo"))).unwrap_err();
         let message = error.to_string();
 
         assert!(message.contains("build.type"));
@@ -251,15 +266,11 @@ mod tests {
     #[test]
     fn valid_build_types_are_resolved_from_config() {
         assert_eq!(
-            resolve_build(&config_with_build_type(Some("ssr")))
-                .unwrap()
-                .1,
+            resolve_build_type(&config_with_build_type(Some("ssr"))).unwrap(),
             BuildingType::ServerSideRendering
         );
         assert_eq!(
-            resolve_build(&config_with_build_type(Some("ssg")))
-                .unwrap()
-                .1,
+            resolve_build_type(&config_with_build_type(Some("ssg"))).unwrap(),
             BuildingType::StaticSiteGeneration
         );
     }
@@ -267,9 +278,61 @@ mod tests {
     #[test]
     fn missing_build_type_still_defaults_to_ssr() {
         assert_eq!(
-            resolve_build(&config_with_build_type(None)).unwrap().1,
+            resolve_build_type(&config_with_build_type(None)).unwrap(),
             BuildingType::ServerSideRendering
         );
+    }
+
+    fn config_with_top_level_out_dir(out_dir: &str) -> Option<MetaSSRConfig> {
+        let mut config = empty_config();
+        config.out_dir = Some(out_dir.to_owned());
+        Some(config)
+    }
+
+    #[test]
+    fn missing_out_dir_defaults_to_dist() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        std::env::remove_var(OUT_DIR_ENV);
+        assert_eq!(resolve_out_dir(None, &None), "dist");
+        assert_eq!(resolve_out_dir(None, &config_with_build_type(None)), "dist");
+    }
+
+    #[test]
+    fn out_dir_is_resolved_from_top_level_config() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        std::env::remove_var(OUT_DIR_ENV);
+        assert_eq!(
+            resolve_out_dir(None, &config_with_top_level_out_dir("custom-out")),
+            "custom-out"
+        );
+    }
+
+    #[test]
+    fn removed_build_out_dir_is_ignored() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        std::env::remove_var(OUT_DIR_ENV);
+        assert_eq!(resolve_out_dir(None, &config_with_build_type(None)), "dist");
+    }
+
+    #[test]
+    fn env_out_dir_wins_over_config() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        std::env::set_var(OUT_DIR_ENV, "env-out");
+        let resolved = resolve_out_dir(None, &config_with_top_level_out_dir("config-out"));
+        std::env::remove_var(OUT_DIR_ENV);
+        assert_eq!(resolved, "env-out");
+    }
+
+    #[test]
+    fn cli_out_dir_wins_over_env_and_config() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        std::env::set_var(OUT_DIR_ENV, "env-out");
+        let resolved = resolve_out_dir(
+            Some("cli-out"),
+            &config_with_top_level_out_dir("config-out"),
+        );
+        std::env::remove_var(OUT_DIR_ENV);
+        assert_eq!(resolved, "cli-out");
     }
 
     #[test]

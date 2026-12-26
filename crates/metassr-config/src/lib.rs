@@ -2,6 +2,7 @@ use serde::Deserialize;
 use std::path::Path;
 
 const KNOWN_KEYS: &[&str] = &[
+    "out_dir",
     "build",
     "server",
     "debug",
@@ -12,7 +13,7 @@ const KNOWN_KEYS: &[&str] = &[
     "plugins",
 ];
 
-const BUILD_KEYS: &[&str] = &["type", "out_dir"];
+const BUILD_KEYS: &[&str] = &["type"];
 const SERVER_KEYS: &[&str] = &["port"];
 const DEBUG_KEYS: &[&str] = &["mode", "log_file"];
 const DEV_KEYS: &[&str] = &["hmr", "server_port", "ws_port"];
@@ -56,6 +57,8 @@ fn unknown_keys(table: &toml::Table) -> Vec<String> {
 
 #[derive(Debug, Deserialize)]
 pub struct MetaSSRConfig {
+    /// Top-level output directory shared by `build`, `start`, and `dev`.
+    pub out_dir: Option<String>,
     pub build: Option<BuildConfig>,
     pub server: Option<ServerConfig>,
     pub debug: Option<DebugConfig>,
@@ -73,7 +76,6 @@ pub struct MetaSSRConfig {
 #[derive(Debug, Deserialize)]
 pub struct BuildConfig {
     pub r#type: Option<String>,
-    pub out_dir: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -122,9 +124,10 @@ mod tests {
     fn load_valid_config() {
         let dir = tempfile::TempDir::new().unwrap();
         let toml_content = r#"
+out_dir = "dist"
+
 [build]
 type = "ssr"
-out_dir = "dist"
 
 [server]
 port = 3000
@@ -136,8 +139,8 @@ ws_port = 3001
         fs::write(dir.path().join("metassr.toml"), toml_content).unwrap();
         let config = MetaSSRConfig::load(dir.path()).unwrap().unwrap();
         let build = config.build.as_ref().unwrap();
+        assert_eq!(config.out_dir.as_deref(), Some("dist"));
         assert_eq!(build.r#type.as_deref(), Some("ssr"));
-        assert_eq!(build.out_dir.as_deref(), Some("dist"));
         assert_eq!(config.server.as_ref().unwrap().port, Some(3000));
         let dev = config.dev.as_ref().unwrap();
         assert_eq!(dev.hmr, Some(true));
@@ -160,9 +163,36 @@ port = 8080
         fs::write(dir.path().join("metassr.toml"), toml_content).unwrap();
         let config = MetaSSRConfig::load(dir.path()).unwrap().unwrap();
         assert_eq!(config.server.as_ref().unwrap().port, Some(8080));
+        assert!(config.out_dir.is_none());
         assert!(config.build.is_none());
         assert!(config.debug.is_none());
         assert!(config.dev.is_none());
+    }
+
+    #[test]
+    fn load_ignores_removed_build_out_dir() {
+        let dir = tempfile::TempDir::new().unwrap();
+        fs::write(
+            dir.path().join("metassr.toml"),
+            "[build]\nout_dir = \"legacy-out\"\n",
+        )
+        .unwrap();
+        let config = MetaSSRConfig::load(dir.path()).unwrap().unwrap();
+        assert!(config.out_dir.is_none());
+        assert!(config.build.is_some());
+    }
+
+    #[test]
+    fn reports_removed_build_out_dir_as_unknown() {
+        let table: toml::Table = r#"
+[build]
+type = "ssr"
+out_dir = "legacy-out"
+"#
+        .parse()
+        .unwrap();
+
+        assert_eq!(unknown_keys(&table), vec!["build.out_dir"]);
     }
 
     #[test]

@@ -1,6 +1,7 @@
+out_dir = "dist"
+
 [build]
 type = "ssr"
-out_dir = "dist"
 
 [server]
 port = 8080

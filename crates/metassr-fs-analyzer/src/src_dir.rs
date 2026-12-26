@@ -114,15 +114,12 @@ impl DirectoryAnalyzer for SourceDir {
                 Some(e) if e.path().is_file() => Some(e),
                 _ => None,
             })
-            .skip_while(|e| {
+            .filter(|e| {
                 let exts: &[&str] = &["js", "jsx", "tsx", "ts"];
-                let is_js_ts = e
-                    .path()
+                e.path()
                     .extension()
                     .and_then(|ext| ext.to_str())
-                    .map(|ext| exts.contains(&ext))
-                    .unwrap_or(false);
-                !is_js_ts
+                    .is_some_and(|ext| exts.contains(&ext))
             })
         {
             let path = entry.path();
@@ -224,6 +221,33 @@ mod tests {
         // Cleanup
         fs::remove_file(&page_path).unwrap();
         fs::remove_dir_all(source_dir.0).unwrap();
+    }
+
+    #[test]
+    fn test_colocated_stylesheets_are_not_discovered_as_pages() {
+        let source_dir = create_temp_source_dir().unwrap();
+        let root = &source_dir.0;
+        for special in ["_app.jsx", "_head.tsx"] {
+            fs::write(root.join(special), b"dummy").unwrap();
+        }
+
+        // WalkDir visits each subtree in turn, so a stylesheet is always
+        // visited after the first JSX/TSX file regardless of directory order.
+        for route in ["blog", "about"] {
+            let dir = root.join("pages").join(route);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("index.tsx"), b"export default function Page() {}").unwrap();
+            fs::write(dir.join("style.css"), b"body {}").unwrap();
+        }
+
+        let result = source_dir.analyze();
+        fs::remove_dir_all(root).unwrap();
+
+        let pages = result.unwrap().pages();
+        assert_eq!(pages.len(), 2, "{pages:?}");
+        for route in ["blog", "about"] {
+            assert!(pages.contains_key(PathBuf::from(route).join("index.tsx").to_str().unwrap()));
+        }
     }
 
     #[test]

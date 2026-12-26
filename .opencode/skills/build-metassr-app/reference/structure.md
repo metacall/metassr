@@ -56,9 +56,10 @@ module.exports = { GET, POST };
 ## metassr.toml
 
 ```toml
+out_dir = "dist"
+
 [build]
 type = "ssr"        # ssr | ssg
-out_dir = "dist"
 
 [server]
 port = 8080

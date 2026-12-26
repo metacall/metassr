@@ -10,14 +10,16 @@ pub struct Runner {
     port: u16,
     is_served: bool,
     allow_http_debug: bool,
+    out_dir: String,
 }
 
 impl Runner {
-    pub fn new(port: u16, is_served: bool, allow_http_debug: bool) -> Self {
+    pub fn new(port: u16, is_served: bool, allow_http_debug: bool, out_dir: String) -> Self {
         Self {
             port,
             is_served,
             allow_http_debug,
+            out_dir,
         }
     }
 }
@@ -34,6 +36,7 @@ impl AsyncExec for Runner {
             ws_port: 0, // not used in production mode
             _enable_http_logging: self.allow_http_debug,
             root_path: current_dir()?,
+            out_dir: std::path::PathBuf::from(&self.out_dir),
             running_type,
             mode: metassr_server::ServerMode::Production,
             rebuilder: None,

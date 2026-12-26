@@ -2,6 +2,7 @@ use std::{
     collections::HashMap,
     ffi::OsStr,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use crate::traits::Exec;
@@ -12,6 +13,7 @@ use metacall::{
 };
 
 const RENDER_FUNC_PREFIX: &str = "render_";
+static RELOAD_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub struct RenderExec {
     id: i64,
@@ -25,15 +27,56 @@ impl RenderExec {
     where
         S: AsRef<OsStr> + ?Sized,
     {
-        let path = Path::new(path);
+        Self::load(id, Path::new(path), false)
+    }
+
+    /// Loads the render script from disk into memory and scopes it to a fresh
+    /// handle so replacement bundles can load while an older handle for the
+    /// same file path is still alive.
+    pub fn from_memory<S>(id: i64, path: &S) -> Result<Self>
+    where
+        S: AsRef<OsStr> + ?Sized,
+    {
+        Self::load(id, Path::new(path), true)
+    }
+
+    fn load(id: i64, path: &Path, in_memory: bool) -> Result<Self> {
         if !path.exists() {
             return Err(anyhow!("Path not found: {path:#?}"));
         }
 
+        let script = if in_memory {
+            let mut script = std::fs::read_to_string(path)?;
+            let seq = RELOAD_SEQ.fetch_add(1, Ordering::Relaxed);
+            if !script.ends_with('\n') {
+                script.push('\n');
+            }
+            script.push_str(&format!("// metassr-reload:{seq}\n"));
+            Some(script)
+        } else {
+            None
+        };
+
         let mut handle = Handle::new();
-        if let Err(e) = load::from_single_file(load::Tag::NodeJS, path, Some(&mut handle)) {
+        let load_res = match script {
+            Some(script) => load::from_memory(load::Tag::NodeJS, script, Some(&mut handle)),
+            None => load::from_single_file(load::Tag::NodeJS, path, Some(&mut handle)),
+        };
+
+        if let Err(e) = load_res {
+            if handle.as_mut_raw_ptr().is_null() {
+                std::mem::forget(handle);
+            }
             return Err(anyhow!(
                 "Cannot load render script: {e:?} \n  path: {:#?}",
+                path
+            ));
+        }
+
+        if handle.as_mut_raw_ptr().is_null() {
+            std::mem::forget(handle);
+            return Err(anyhow!(
+                "MetaCall returned a null handle for render script \n  path: {:#?}",
                 path
             ));
         }

@@ -74,6 +74,18 @@ export default function Cli() {
 						<td>console</td>
 						<td>File path where logs are saved.</td>
 					</tr>
+					<tr>
+						<td>
+							<code>--out-dir</code>
+						</td>
+						<td>
+							<code>dist</code>
+						</td>
+						<td>
+							Output directory used by <code>build</code>, <code>start</code>, and{" "}
+							<code>dev</code>. Also set with <code>METASSR_OUT_DIR</code>.
+						</td>
+					</tr>
 				</tbody>
 			</table>
 
@@ -133,15 +145,6 @@ export default function Cli() {
 					</tr>
 				</thead>
 				<tbody>
-					<tr>
-						<td>
-							<code>--out-dir</code>
-						</td>
-						<td>
-							<code>dist</code>
-						</td>
-						<td>The directory where the build output will be saved.</td>
-					</tr>
 					<tr>
 						<td>
 							<code>-t</code>, <code>--type</code>
@@ -232,15 +235,6 @@ metassr start --port 3000 --serve`}</CodeBlock>
 							<code>8561</code>
 						</td>
 						<td>The port number for the WebSocket live-reload server.</td>
-					</tr>
-					<tr>
-						<td>
-							<code>--out-dir</code>
-						</td>
-						<td>
-							<code>dist</code>
-						</td>
-						<td>The directory where build output will be saved.</td>
 					</tr>
 					<tr>
 						<td>

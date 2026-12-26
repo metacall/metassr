@@ -145,12 +145,9 @@ impl Rebuilder {
     }
 
     fn map_path_to_type(&self, path: &Path) -> Result<RebuildType> {
-        let path_buf = path.to_path_buf();
-        let path_str = path.to_string_lossy(); // make path a Cow. not all filenames are valid UTF-8
-
-        let rebuild_type: RebuildType = match path_str {
-            path if path.starts_with("src/pages") => RebuildType::Page(path_buf.clone()),
-            path if path.starts_with("src/api") => RebuildType::Api(path_buf.clone()),
+        let rebuild_type: RebuildType = match path {
+            path if path.starts_with("src/pages") => RebuildType::Page(path.to_path_buf()),
+            path if path.starts_with("src/api") => RebuildType::Api(path.to_path_buf()),
             path if path.starts_with("src/layout") => RebuildType::Layout,
             path if path.starts_with("src/components") => RebuildType::Component,
             path if path.starts_with("src/styles") => RebuildType::Style,
@@ -320,6 +317,36 @@ mod tests {
             PathBuf::from("dist"),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn handle_event_routes_unspecified_page_and_api_modifications() {
+        use notify_debouncer_full::notify::{event::ModifyKind, Event, EventKind};
+
+        let root = tempfile::tempdir().unwrap();
+        let rebuilder = Rebuilder::new(
+            root.path().to_path_buf(),
+            BuildingType::ServerSideRendering,
+            root.path().join("dist"),
+        )
+        .unwrap();
+        let event = |path: &Path| {
+            DebouncedEvent::new(
+                Event::new(EventKind::Modify(ModifyKind::Any)).add_path(root.path().join(path)),
+                Instant::now(),
+            )
+        };
+        let page = Path::new("src").join("pages").join("index.tsx");
+        let api = Path::new("src").join("api").join("hello.js");
+
+        assert!(matches!(
+            rebuilder.handle_event(event(&page)).unwrap(),
+            Some(RebuildType::Page(path)) if path == page
+        ));
+        assert!(matches!(
+            rebuilder.handle_event(event(&api)).unwrap(),
+            Some(RebuildType::Api(path)) if path == api
+        ));
     }
 
     #[test]

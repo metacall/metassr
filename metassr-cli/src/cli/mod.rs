@@ -56,6 +56,10 @@ pub struct Args {
     #[arg(long)]
     pub log_file: Option<String>,
 
+    /// Output directory used by `build`, `start`, and `dev`.
+    #[arg(long, global = true)]
+    pub out_dir: Option<String>,
+
     #[command(subcommand)]
     pub commands: Option<Commands>,
 }
@@ -74,10 +78,6 @@ pub enum DebugMode {
 pub enum Commands {
     /// Builds your web application into a deployable format.
     Build {
-        /// The output directory where build files will be saved.
-        #[arg(long)]
-        out_dir: Option<String>,
-
         /// The type of build to perform. Choose between Ssr (Server-Side Rendering) and Ssg (Static Site Generation).
         #[arg(short = 't', long = "type")]
         build_type: Option<BuildingType>,
@@ -130,10 +130,6 @@ pub enum Commands {
         #[arg(long)]
         ws_port: Option<u16>,
 
-        /// The output directory where build files will be saved.
-        #[arg(long)]
-        out_dir: Option<String>,
-
         /// The type of build to perform. Choose between Ssr (Server-Side Rendering) and Ssg (Static Site Generation).
         #[arg(short = 't', long = "type")]
         build_type: Option<BuildingType>,
@@ -154,12 +150,8 @@ mod tests {
     #[test]
     fn build_defaults() {
         let args = parse(&["build"]).unwrap();
-        if let Some(Commands::Build {
-            out_dir,
-            build_type,
-        }) = args.commands
-        {
-            assert_eq!(out_dir, None);
+        assert_eq!(args.out_dir, None);
+        if let Some(Commands::Build { build_type }) = args.commands {
             assert_eq!(build_type, None);
         } else {
             panic!("expected Build command");
@@ -169,6 +161,7 @@ mod tests {
     #[test]
     fn start_defaults() {
         let args = parse(&["start"]).unwrap();
+        assert_eq!(args.out_dir, None);
         if let Some(Commands::Start { port, serve }) = args.commands {
             assert_eq!(port, None);
             assert!(!serve);
@@ -178,18 +171,29 @@ mod tests {
     }
 
     #[test]
+    fn global_out_dir_works_before_or_after_the_subcommand() {
+        let before = parse(&["--out-dir", "custom-out", "start"]).unwrap();
+        assert_eq!(before.out_dir.as_deref(), Some("custom-out"));
+
+        let after = parse(&["start", "--out-dir", "custom-out"]).unwrap();
+        assert_eq!(after.out_dir.as_deref(), Some("custom-out"));
+
+        let build = parse(&["build", "--out-dir", "custom-out"]).unwrap();
+        assert_eq!(build.out_dir.as_deref(), Some("custom-out"));
+    }
+
+    #[test]
     fn dev_defaults() {
         let args = parse(&["dev"]).unwrap();
+        assert_eq!(args.out_dir, None);
         if let Some(Commands::Dev {
             port,
             ws_port,
-            out_dir,
             build_type,
         }) = args.commands
         {
             assert_eq!(port, None);
             assert_eq!(ws_port, None);
-            assert_eq!(out_dir, None);
             assert_eq!(build_type, None);
         } else {
             panic!("expected Dev command");
