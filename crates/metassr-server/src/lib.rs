@@ -108,10 +108,18 @@ impl Server {
 
         if let ServerMode::Development = self.configs.mode {
             debug!("Configuring server for development mode");
-            let ws_port = self.configs.ws_port;
-            // Inject the ws_port into the live-reload script at runtime
-            let live_reload_script =
-                include_str!("scripts/live-reload.js").replace("__WS_PORT__", &ws_port.to_string());
+
+            // Bind the WebSocket listener first so the live-reload script gets
+            // the port that was actually bound (fallback or ephemeral).
+            let ws_listener = bind_http_listener_with_fallback(self.configs.ws_port)
+                .await
+                .map_err(|e| anyhow::anyhow!("WebSocket bind error: {}", e))?;
+            let ws_addr = ws_listener.local_addr()?;
+            debug!("WebSocket server listening on {:?}", ws_addr);
+
+            // Inject the bound ws_port into the live-reload script at runtime
+            let live_reload_script = include_str!("scripts/live-reload.js")
+                .replace("__WS_PORT__", &ws_addr.port().to_string());
             base_router = base_router.route(
                 "/livereload/script.js",
                 get(move || {
@@ -129,13 +137,6 @@ impl Server {
             base_router = base_router.layer(axum::middleware::from_fn(inject_live_reload_script));
 
             // Start the WebSocket server for live reload
-            let ws_listener = bind_http_listener_with_fallback(ws_port)
-                .await
-                .map_err(|e| anyhow::anyhow!("WebSocket bind error: {}", e))?;
-            debug!(
-                "WebSocket server listening on {:?}",
-                ws_listener.local_addr()?
-            );
             if let Some(rebuilder) = self.configs.rebuilder.clone() {
                 tokio::spawn(async move {
                     while let Ok((stream, _)) = ws_listener.accept().await {
