@@ -136,15 +136,24 @@ impl ApiRoutes {
         if self.handles.get(&path_str).is_some() {
             return Ok(());
         }
-        let mut handle = Handle::new();
-        load::from_file(tag, [path_str.clone()], Some(&mut handle))
-            .map_err(|e| anyhow!("Failed to load script {:?}: {:?}", file_path, e))?;
+        let path_for_load = path_str.clone();
+        let file_path_owned = file_path.to_path_buf();
+        let (handle, code_hash) =
+            tokio::task::spawn_blocking(move || -> Result<(Handle, Option<u64>)> {
+                let mut handle = Handle::new();
+                load::from_file(tag, [path_for_load], Some(&mut handle)).map_err(|e| {
+                    anyhow!("Failed to load script {:?}: {:?}", file_path_owned, e)
+                })?;
+                let code_hash = std::fs::read_to_string(&file_path_owned)
+                    .ok()
+                    .map(|code| source_hash(&code));
+                Ok((handle, code_hash))
+            })
+            .await
+            .map_err(|e| anyhow!("Blocking task failed while loading {:?}: {}", file_path, e))??;
 
-        if let Ok(code) = std::fs::read_to_string(file_path) {
-            self.loaded_sources
-                .lock()
-                .unwrap()
-                .insert(path_str.clone(), source_hash(&code));
+        if let Some(hash) = code_hash {
+            self.loaded_sources.lock().unwrap().insert(path_str.clone(), hash);
         }
         self.handles.insert(path_str, Arc::new(handle));
 
@@ -490,6 +499,7 @@ mod tests {
         fs::write(api_dir.join("broken.js"), "function { invalid syntax").unwrap();
 
         let base_router = Router::new();
+        let _metacall_guard = METACALL_TEST_LOCK.lock().await;
         init_test_metacall();
         let (_router, routes) =
             register_api_routes(base_router, root, DuplicateRoutesPolicy::Error)
@@ -500,6 +510,9 @@ mod tests {
     }
 
     static METACALL_INIT: std::sync::Once = std::sync::Once::new();
+    // Serialize tests that invoke MetaCall's NodeJS loader/runtime so parallel
+    // cargo test threads do not race inside libnode_loader.so.
+    static METACALL_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn init_test_metacall() {
         METACALL_INIT.call_once(|| {
@@ -516,6 +529,7 @@ mod tests {
 
     #[tokio::test]
     async fn load_from_dir_excludes_scripts_that_fail_to_load() {
+        let _metacall_guard = METACALL_TEST_LOCK.lock().await;
         init_test_metacall();
         let tmp = tempfile::TempDir::new().unwrap();
         let api_dir = tmp.path();
@@ -547,6 +561,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn call_handler_does_not_block_tokio_worker() {
+        let _metacall_guard = METACALL_TEST_LOCK.lock().await;
         init_test_metacall();
         let tmp = tempfile::TempDir::new().unwrap();
         let script = tmp.path().join("slow.js");
