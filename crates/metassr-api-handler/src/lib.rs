@@ -141,9 +141,8 @@ impl ApiRoutes {
         let (handle, code_hash) =
             tokio::task::spawn_blocking(move || -> Result<(Handle, Option<u64>)> {
                 let mut handle = Handle::new();
-                load::from_file(tag, [path_for_load], Some(&mut handle)).map_err(|e| {
-                    anyhow!("Failed to load script {:?}: {:?}", file_path_owned, e)
-                })?;
+                load::from_file(tag, [path_for_load], Some(&mut handle))
+                    .map_err(|e| anyhow!("Failed to load script {:?}: {:?}", file_path_owned, e))?;
                 let code_hash = std::fs::read_to_string(&file_path_owned)
                     .ok()
                     .map(|code| source_hash(&code));
@@ -153,7 +152,10 @@ impl ApiRoutes {
             .map_err(|e| anyhow!("Blocking task failed while loading {:?}: {}", file_path, e))??;
 
         if let Some(hash) = code_hash {
-            self.loaded_sources.lock().unwrap().insert(path_str.clone(), hash);
+            self.loaded_sources
+                .lock()
+                .unwrap()
+                .insert(path_str.clone(), hash);
         }
         self.handles.insert(path_str, Arc::new(handle));
 
