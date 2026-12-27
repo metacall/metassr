@@ -247,7 +247,8 @@ impl<'a, S: Clone + Send + Sync + 'static> PagesHandler<'a, S> {
                                     &sources,
                                     #[cfg(test)]
                                     reload_tx.as_ref(),
-                                );
+                                )
+                                .await;
                             }
                             continue;
                         }
@@ -273,7 +274,8 @@ impl<'a, S: Clone + Send + Sync + 'static> PagesHandler<'a, S> {
                         &sources,
                         #[cfg(test)]
                         reload_tx.as_ref(),
-                    );
+                    )
+                    .await;
                 }
 
                 #[cfg(test)]
@@ -287,7 +289,7 @@ impl<'a, S: Clone + Send + Sync + 'static> PagesHandler<'a, S> {
     }
 }
 
-fn reload_route_renderer(
+async fn reload_route_renderer(
     dist_dir: &FsPath,
     route: &str,
     sources: &HashMap<String, Arc<RwLock<PageSource>>>,
@@ -298,8 +300,15 @@ fn reload_route_renderer(
         return;
     };
 
-    match PageRenderer::reload_from_manifest(dist_dir, route) {
-        Ok(renderer) => {
+    let dist_dir_owned = dist_dir.to_path_buf();
+    let route_owned = route.to_string();
+    let reload_result = tokio::task::spawn_blocking(move || {
+        PageRenderer::reload_from_manifest(&dist_dir_owned, &route_owned)
+    })
+    .await;
+
+    match reload_result {
+        Ok(Ok(renderer)) => {
             let previous_source = {
                 let mut guard = match source_cell.write() {
                     Ok(g) => g,
@@ -314,8 +323,15 @@ fn reload_route_renderer(
                 let _ = tx.send(Ok(route.to_string()));
             }
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             error!("Failed to reload page renderer for route {route}: {e:?}");
+            #[cfg(test)]
+            if let Some(tx) = reload_tx {
+                let _ = tx.send(Err(route.to_string()));
+            }
+        }
+        Err(e) => {
+            error!("Page renderer reload task failed for route {route}: {e:?}");
             #[cfg(test)]
             if let Some(tx) = reload_tx {
                 let _ = tx.send(Err(route.to_string()));
@@ -827,8 +843,8 @@ mod tests {
         assert_get_contains(&mut app, "/home?step=lag", "home-v1:").await;
     }
 
-    #[test]
-    fn reload_route_renderer_keeps_retained_arc_usable_until_dropped() {
+    #[tokio::test]
+    async fn reload_route_renderer_keeps_retained_arc_usable_until_dropped() {
         init_test_metacall();
 
         let tmp = tempfile::TempDir::new().unwrap();
@@ -854,7 +870,7 @@ mod tests {
             &cache_dir,
             &[("#root", 3102, "arc-v2")],
         );
-        reload_route_renderer(&dist_dir, "#root", &sources, None);
+        reload_route_renderer(&dist_dir, "#root", &sources, None).await;
 
         let empty = HashMap::new();
         match &*source_cell.read().unwrap() {
