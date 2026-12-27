@@ -490,6 +490,7 @@ mod tests {
         fs::write(api_dir.join("broken.js"), "function { invalid syntax").unwrap();
 
         let base_router = Router::new();
+        init_test_metacall();
         let (_router, routes) =
             register_api_routes(base_router, root, DuplicateRoutesPolicy::Error)
                 .await
@@ -498,8 +499,24 @@ mod tests {
         assert!(routes.is_none());
     }
 
+    static METACALL_INIT: std::sync::Once = std::sync::Once::new();
+
+    fn init_test_metacall() {
+        METACALL_INIT.call_once(|| {
+            if !metacall::is_initialized() {
+                let destroy = metacall::initialize()
+                    .expect("Failed to initialize process-global MetaCall runtime for tests");
+                std::mem::forget(destroy);
+            }
+            let mut warmup = Handle::new();
+            load::from_memory(Tag::NodeJS, "module.exports = {};", Some(&mut warmup))
+                .expect("Failed to warm up NodeJS loader for tests");
+        });
+    }
+
     #[tokio::test]
     async fn load_from_dir_excludes_scripts_that_fail_to_load() {
+        init_test_metacall();
         let tmp = tempfile::TempDir::new().unwrap();
         let api_dir = tmp.path();
         fs::write(api_dir.join("broken.js"), "function { invalid syntax").unwrap();
@@ -530,7 +547,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn call_handler_does_not_block_tokio_worker() {
-        let _metacall = metacall::initialize().unwrap();
+        init_test_metacall();
         let tmp = tempfile::TempDir::new().unwrap();
         let script = tmp.path().join("slow.js");
         fs::write(
