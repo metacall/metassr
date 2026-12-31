@@ -81,7 +81,7 @@ CI builds the SSG output inside the MetaSSR Docker app image, then runs
 `scripts/export-pages.mjs` to turn `dist/` into a GitHub Pages-ready `_site/`:
 
 - flattens `dist/pages/<route>/index.html` to `_site/<route>/index.html`;
-- copies the client bundles so `/dist/...` and `/static/...` URLs resolve;
+- copies client bundles to `_site/_metassr/pages/` and static files to `_site/static/`;
 - injects `<base href="...">` and prefixes root-absolute internal URLs
   (`/docs/...`) and asset URLs with the project base path (`BASE_PATH`, e.g.
   `/metassr`);
