@@ -216,9 +216,12 @@ export default function FolderStructure() {
 				optimized assets and code used to render your application on the server.
 			</p>
 			<p>
-				MetaSSR serves client JavaScript and CSS under <code>/_metassr/pages/</code>. The
-				build output stays in <code>dist</code>, but the server bundles, cache, and manifest
-				are not exposed under either URL prefix. Rebuild static exports to update existing asset URLs.
+				Client JavaScript and CSS in <code>dist/pages/</code> are served at{" "}
+				<code>/_metassr/pages/</code>; <code>/dist/</code> is not reserved and can be used for
+				page routes. <code>dist/server/</code>, <code>dist/cache/</code>, and{" "}
+				<code>dist/manifest.json</code> remain private, and production returns{" "}
+				<code>404</code> for <code>.map</code> files. Rebuild existing static exports to update
+				their asset URLs.
 			</p>
 
 			<CodeBlock language="text">

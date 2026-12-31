@@ -158,7 +158,7 @@ localhost:<PORT>/static/favicon.ico
 
 The `dist` directory is where the compiled output of your project is stored after running [the build command](./cli.md#build). It contains the optimized and minified versions of your assets and code. It's used to render your web application on the server-side.
 
-MetaSSR serves client JavaScript and CSS under `/_metassr/pages/`. The build output stays in `dist`, but the server bundles, cache, and manifest are not exposed under either URL prefix. Rebuild static exports to update existing asset URLs.
+Client JavaScript and CSS in `dist/pages/` are served at `/_metassr/pages/`; `/dist/` is not reserved and can be used for page routes. `dist/server/`, `dist/cache/`, and `dist/manifest.json` remain private, and production returns `404` for `.map` files. Rebuild existing static exports to update their asset URLs.
 
 ```plaintext
 dist/
