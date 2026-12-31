@@ -58,7 +58,7 @@ use types::{ApiRequest, ApiResponse};
 
 /// Stores loaded API route scripts and their MetaCall handles.
 pub struct ApiRoutes {
-    handles: Map<String, Handle>,
+    handles: Map<String, Arc<Handle>>,
     /// List of discovered route files.
     routes: Vec<ApiRouteFile>,
     /// Hash of the source each script was last loaded from. The lock also
@@ -136,17 +136,28 @@ impl ApiRoutes {
         if self.handles.get(&path_str).is_some() {
             return Ok(());
         }
-        let mut handle = Handle::new();
-        load::from_file(tag, [path_str.clone()], Some(&mut handle))
-            .map_err(|e| anyhow!("Failed to load script {:?}: {:?}", file_path, e))?;
+        let path_for_load = path_str.clone();
+        let file_path_owned = file_path.to_path_buf();
+        let (handle, code_hash) =
+            tokio::task::spawn_blocking(move || -> Result<(Handle, Option<u64>)> {
+                let mut handle = Handle::new();
+                load::from_file(tag, [path_for_load], Some(&mut handle))
+                    .map_err(|e| anyhow!("Failed to load script {:?}: {:?}", file_path_owned, e))?;
+                let code_hash = std::fs::read_to_string(&file_path_owned)
+                    .ok()
+                    .map(|code| source_hash(&code));
+                Ok((handle, code_hash))
+            })
+            .await
+            .map_err(|e| anyhow!("Blocking task failed while loading {:?}: {}", file_path, e))??;
 
-        if let Ok(code) = std::fs::read_to_string(file_path) {
+        if let Some(hash) = code_hash {
             self.loaded_sources
                 .lock()
                 .unwrap()
-                .insert(path_str.clone(), source_hash(&code));
+                .insert(path_str.clone(), hash);
         }
-        self.handles.insert(path_str, handle);
+        self.handles.insert(path_str, Arc::new(handle));
 
         Ok(())
     }
@@ -174,7 +185,7 @@ impl ApiRoutes {
             .map_err(|e| anyhow!("Failed to reload script {:?}: {:?}", file_path, e))?;
 
         self.handles.remove(&path_str);
-        self.handles.insert(path_str.clone(), handle);
+        self.handles.insert(path_str.clone(), Arc::new(handle));
         loaded_sources.insert(path_str, hash);
 
         info!("Reloaded API script: {:?}", file_path);
@@ -201,14 +212,22 @@ impl ApiRoutes {
 
         debug!("Calling {}() with request: {}", method, request_json);
 
-        // Call the handler function with the request JSON
-        // MetaCall looks up the function by name in all loaded scripts
-        let guard = &self
-            .handles
-            .get(file_path)
-            .ok_or_else(|| anyhow!("No loaded handle for API script: {}", file_path))?;
-        let result: String = metacall_handle(guard.val(), method, vec![request_json])
-            .map_err(|e| anyhow!("Failed to call {}: {:?}", method, e))?;
+        // Clone the Arc<Handle> before entering spawn_blocking so the handle
+        // stays alive even if a hot-reload swaps it out mid-request.
+        let handle = {
+            let guard = self
+                .handles
+                .get(file_path)
+                .ok_or_else(|| anyhow!("No loaded handle for API script: {}", file_path))?;
+            Arc::clone(guard.val())
+        };
+        let method_name = method.to_string();
+        let result: String = tokio::task::spawn_blocking(move || {
+            metacall_handle(&handle, &method_name, vec![request_json])
+                .map_err(|e| anyhow!("Failed to call {}: {:?}", method_name, e))
+        })
+        .await
+        .map_err(|e| anyhow!("Blocking task failed for {}: {}", method, e))??;
 
         let response: ApiResponse = serde_json::from_str(&result)
             .map_err(|e| anyhow!("Failed to parse response: {} (raw: {})", e, result))?;
@@ -482,6 +501,8 @@ mod tests {
         fs::write(api_dir.join("broken.js"), "function { invalid syntax").unwrap();
 
         let base_router = Router::new();
+        let _metacall_guard = METACALL_TEST_LOCK.lock().await;
+        init_test_metacall();
         let (_router, routes) =
             register_api_routes(base_router, root, DuplicateRoutesPolicy::Error)
                 .await
@@ -490,8 +511,28 @@ mod tests {
         assert!(routes.is_none());
     }
 
+    static METACALL_INIT: std::sync::Once = std::sync::Once::new();
+    // Serialize tests that invoke MetaCall's NodeJS loader/runtime so parallel
+    // cargo test threads do not race inside libnode_loader.so.
+    static METACALL_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    fn init_test_metacall() {
+        METACALL_INIT.call_once(|| {
+            if !metacall::is_initialized() {
+                let destroy = metacall::initialize()
+                    .expect("Failed to initialize process-global MetaCall runtime for tests");
+                std::mem::forget(destroy);
+            }
+            let mut warmup = Handle::new();
+            load::from_memory(Tag::NodeJS, "module.exports = {};", Some(&mut warmup))
+                .expect("Failed to warm up NodeJS loader for tests");
+        });
+    }
+
     #[tokio::test]
     async fn load_from_dir_excludes_scripts_that_fail_to_load() {
+        let _metacall_guard = METACALL_TEST_LOCK.lock().await;
+        init_test_metacall();
         let tmp = tempfile::TempDir::new().unwrap();
         let api_dir = tmp.path();
         fs::write(api_dir.join("broken.js"), "function { invalid syntax").unwrap();
@@ -518,6 +559,56 @@ mod tests {
             .call_handler("src/api/hello.js", "GET", request)
             .await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn call_handler_does_not_block_tokio_worker() {
+        let _metacall_guard = METACALL_TEST_LOCK.lock().await;
+        init_test_metacall();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let script = tmp.path().join("slow.js");
+        fs::write(
+            &script,
+            "function GET(req) {\n\
+                const end = Date.now() + 200;\n\
+                while (Date.now() < end) {}\n\
+                return JSON.stringify({ status: 200, body: { ok: true } });\n\
+            }\n\
+            module.exports = { GET };\n",
+        )
+        .unwrap();
+
+        let mut routes = ApiRoutes::new();
+        routes.load_from_dir(tmp.path()).await.unwrap();
+        let routes = Arc::new(routes);
+
+        let request = ApiRequest {
+            url: "/api/slow".to_string(),
+            headers: HashMap::new(),
+            method: "GET".to_string(),
+            query: HashMap::new(),
+            body: None,
+            params: HashMap::new(),
+        };
+
+        let script_path = script.to_string_lossy().to_string();
+        let slow_task = tokio::spawn({
+            let routes = Arc::clone(&routes);
+            async move { routes.call_handler(&script_path, "GET", request).await }
+        });
+
+        // Yield once so slow_task starts and enters spawn_blocking, then verify
+        // a short async task on the single worker thread finishes before slow.js.
+        tokio::task::yield_now().await;
+        let fast_start = std::time::Instant::now();
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        assert!(
+            fast_start.elapsed() < std::time::Duration::from_millis(150),
+            "tokio worker was blocked by synchronous MetaCall call"
+        );
+
+        let response = slow_task.await.unwrap().unwrap();
+        assert_eq!(response.status, 200);
     }
 
     #[tokio::test]
@@ -569,7 +660,7 @@ mod tests {
 
         assert!(routes.handles.get(&path).is_none());
 
-        routes.handles.insert(path.clone(), Handle::new());
+        routes.handles.insert(path.clone(), Arc::new(Handle::new()));
         assert!(routes.handles.get(&path).is_some());
 
         routes.handles.remove(&path);

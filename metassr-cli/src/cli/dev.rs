@@ -94,18 +94,24 @@ impl Dev {
 
         tokio::spawn(async move {
             while let Ok(event) = rx.recv().await {
-                match rebuilder.handle_event(event) {
-                    Ok(Some(rebuild_type)) => {
+                let rebuilder = Arc::clone(&rebuilder);
+                let event_result =
+                    tokio::task::spawn_blocking(move || rebuilder.handle_event(event)).await;
+                match event_result {
+                    Ok(Ok(Some(rebuild_type))) => {
                         // Notify the server about what needs rebuilding
                         if let Err(err) = rebuild_tx.send(rebuild_type) {
                             error!("Error sending rebuild notification: {}", err);
                         }
                     }
-                    Ok(None) => {
+                    Ok(Ok(None)) => {
                         debug!("Skipping irrelevant watcher event");
                     }
-                    Err(err) => {
+                    Ok(Err(err)) => {
                         warn!("Could not map file-change event to a rebuild type: {}", err);
+                    }
+                    Err(err) => {
+                        warn!("File-change handler task failed: {}", err);
                     }
                 }
             }
@@ -124,10 +130,19 @@ impl Dev {
 
             async move {
                 while let Ok(rebuild_type) = rebuild_rx.recv().await {
-                    if let Err(e) = rebuilder.clone().rebuild(rebuild_type) {
-                        let err_msg = e.to_string();
-                        let clean_log_msg = ansi_regex().replace_all(&err_msg, "");
-                        error!("Rebuild failed: {}", clean_log_msg);
+                    let rebuilder = Arc::clone(&rebuilder);
+                    let rebuild_result =
+                        tokio::task::spawn_blocking(move || rebuilder.rebuild(rebuild_type)).await;
+                    match rebuild_result {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => {
+                            let err_msg = e.to_string();
+                            let clean_log_msg = ansi_regex().replace_all(&err_msg, "");
+                            error!("Rebuild failed: {}", clean_log_msg);
+                        }
+                        Err(e) => {
+                            error!("Rebuild task failed: {}", e);
+                        }
                     }
                 }
             }

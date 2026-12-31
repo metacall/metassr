@@ -428,7 +428,14 @@ mod tests {
             response.body["version"].as_str().unwrap().to_string()
         }
 
-        let _metacall = metacall::initialize().unwrap();
+        static METACALL_INIT: std::sync::Once = std::sync::Once::new();
+        METACALL_INIT.call_once(|| {
+            if !metacall::is_initialized() {
+                let destroy = metacall::initialize()
+                    .expect("Failed to initialize process-global MetaCall runtime for tests");
+                std::mem::forget(destroy);
+            }
+        });
         let root = tempfile::tempdir().unwrap();
         let api_dir = root.path().join("src").join("api");
         std::fs::create_dir_all(&api_dir).unwrap();

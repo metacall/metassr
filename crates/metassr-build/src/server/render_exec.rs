@@ -86,10 +86,9 @@ impl RenderExec {
 
     /// Runs the page render function within this script's handle.
     ///
-    /// `Handle` is `Send + Sync`, so this is safe to call per request from the
-    /// axum handlers. NOTE: the call is synchronous and runs directly on the
-    /// tokio worker thread; wrapping it in `tokio::task::spawn_blocking` is a
-    /// possible follow-up if render load becomes a bottleneck.
+    /// `Handle` is `Send + Sync`, so this is safe to call per request from
+    /// async handlers when wrapped in `tokio::task::spawn_blocking` (as done in
+    /// `metassr-server`). The call itself is synchronous.
     pub fn call(&self) -> Result<String> {
         match metacall_handle_no_arg::<String>(
             &self.handle,
