@@ -4,6 +4,8 @@ use anyhow::{anyhow, Result};
 use dunce;
 use hydrator::Hydrator;
 
+use crate::server::prune::StaleStyleGuard;
+
 use metassr_bundler::WebBundler;
 use metassr_fs_analyzer::{
     src_dir::{special_entries, SourceDir},
@@ -83,10 +85,12 @@ impl Build for ClientBuilder {
     type Output = ();
     fn build(&self) -> Result<Self::Output> {
         let targets = self.generate_targets()?;
+        let style_guard = StaleStyleGuard::prepare(&self.dist_path);
         let bundler = WebBundler::new(&targets, &self.dist_path, self.dev_mode)?;
         if let Err(e) = bundler.exec() {
             return Err(anyhow!("Bundling failed: {e}"));
         }
+        style_guard.commit();
         Ok(())
     }
 }
