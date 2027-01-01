@@ -7,7 +7,7 @@ use axum::{
 };
 use metassr_build::{
     rebuilder::{RebuildType, Rebuilder},
-    server::renderer::page::PageRenderer,
+    server::{manifest::Manifest, renderer::page::PageRenderer},
 };
 use metassr_fs_analyzer::{
     dist_dir::{DistDir, PageEntry},
@@ -88,9 +88,18 @@ impl<'a, S: Clone + Send + Sync + 'static> PagesHandler<'a, S> {
         duplicate_policy: DuplicateRoutesPolicy,
         root_path: &FsPath,
     ) -> Result<Self> {
+        let pages = match running_type {
+            RunningType::ServerSideRendering => Manifest::load(dist_dir)?
+                .routes()
+                .iter()
+                .map(|(route, entry)| (route.clone(), entry.page_entry.clone()))
+                .collect(),
+            RunningType::StaticSiteGeneration => DistDir::new(&dist_dir)?.analyze()?.pages,
+        };
+
         Ok(Self {
             app,
-            pages: DistDir::new(&dist_dir)?.analyze()?.pages,
+            pages,
             dist_dir: PathBuf::from(dist_dir),
             running_type,
             duplicate_policy,
@@ -572,7 +581,7 @@ mod tests {
         cache_dir: &FsPath,
         routes: &[(&str, i64, &str)],
     ) {
-        use metassr_build::server::manifest::{GlobalEntry, Manifest};
+        use metassr_build::server::manifest::GlobalEntry;
 
         let server_pages_dir = dist_dir.join("server").join("pages");
         fs::create_dir_all(&server_pages_dir).unwrap();
@@ -1008,5 +1017,57 @@ mod tests {
             .expect("listener shutdown timed out")
             .expect("listener done signal dropped before exit");
         assert_get_contains(&mut app, "/?step=after-close", "rebuilder-v1:").await;
+    }
+
+    #[tokio::test]
+    async fn ssr_reads_routes_from_manifest_and_ignores_stale_dist_pages() {
+        init_test_metacall();
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root_dir = tmp.path();
+        let (dist_dir, head_src, cache_dir) = setup_ssr_dist(root_dir);
+
+        let blog_article = dist_dir.join("pages").join("blog").join("$article");
+        let blog_slug = dist_dir.join("pages").join("blog").join("$slug");
+        fs::create_dir_all(&blog_article).unwrap();
+        fs::create_dir_all(&blog_slug).unwrap();
+        fs::write(blog_article.join("index.js"), "// stale article").unwrap();
+        fs::write(blog_slug.join("index.js"), "// active slug").unwrap();
+
+        let server_blog_dir = dist_dir.join("server").join("pages").join("blog");
+        fs::create_dir_all(&server_blog_dir).unwrap();
+
+        let blog_slug_route = PathBuf::from("blog").join("$slug");
+        let blog_slug_key = blog_slug_route.to_str().unwrap();
+
+        write_ssr_fixture(
+            &dist_dir,
+            &head_src,
+            &cache_dir,
+            &[("#root", 4101, "root-ok"), (blog_slug_key, 4102, "slug-ok")],
+        );
+
+        let mut router = RouterMut::from(Router::new());
+        let mut handler = PagesHandler::new(
+            &mut router,
+            dist_dir.to_str().unwrap(),
+            RunningType::ServerSideRendering,
+            DuplicateRoutesPolicy::Error,
+            root_dir,
+        )
+        .unwrap();
+        handler.build().unwrap();
+
+        let mut app = router.app();
+        assert_get_contains(&mut app, "/", "root-ok:").await;
+        assert_get_contains(&mut app, "/blog/hello", "slug-ok:").await;
+
+        let stale_res = Service::call(
+            &mut app,
+            Request::builder().uri("/home").body(Body::empty()).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(stale_res.status(), StatusCode::NOT_FOUND);
     }
 }

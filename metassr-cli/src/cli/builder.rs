@@ -1,5 +1,6 @@
 use std::env::current_dir;
 use std::mem;
+use std::path::Path;
 
 use super::traits::Exec;
 use anyhow::anyhow;
@@ -7,6 +8,7 @@ use metacall::initialize;
 
 use metassr_build::api_routes::validate_api_routes;
 use metassr_build::page_routes::validate_page_routes;
+use metassr_build::server::prune::StaleStyleGuard;
 use metassr_build::{
     client::ClientBuilder, server::BuildingType, server::ServerSideBuilder, DuplicateRoutesPolicy,
 };
@@ -87,6 +89,7 @@ impl Exec for Builder {
 
         {
             let instant = Instant::now();
+            let style_guard = StaleStyleGuard::prepare(Path::new(&self.out_dir));
             let bundler = WebBundler::new(&combined_targets, &self.out_dir, false)?;
             if let Err(e) = bundler.exec() {
                 error!(
@@ -95,6 +98,7 @@ impl Exec for Builder {
                 );
                 return Err(anyhow!("Couldn't continue building process."));
             }
+            style_guard.commit();
             info!(
                 target = "builder",
                 message = "Bundling is completed",

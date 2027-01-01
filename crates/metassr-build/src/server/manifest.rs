@@ -21,6 +21,8 @@ pub struct ManifestEntry {
     pub id: i64,
     pub page_entry: PageEntry,
     pub renderer: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub static_html: Option<PathBuf>,
 }
 
 impl ManifestEntry {
@@ -29,6 +31,7 @@ impl ManifestEntry {
             id,
             page_entry,
             renderer,
+            static_html: None,
         }
     }
 }
@@ -102,6 +105,16 @@ impl Manifest {
 
     pub fn get(&self, route: &str) -> Option<&ManifestEntry> {
         self.routes.get(route)
+    }
+
+    pub fn routes(&self) -> &HashMap<String, ManifestEntry> {
+        &self.routes
+    }
+
+    pub fn mark_static_html(&mut self) {
+        for entry in self.routes.values_mut() {
+            entry.static_html = Some(entry.page_entry.path.join("index.html"));
+        }
     }
 }
 

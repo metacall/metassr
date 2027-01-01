@@ -2,12 +2,14 @@ pub mod renderer;
 
 pub mod manifest;
 mod pages_generator;
+pub mod prune;
 mod render;
 mod render_exec;
 pub mod targets;
 
 use crate::traits::Build;
-use manifest::ManifestGenerator;
+use manifest::{Manifest, ManifestGenerator};
+use prune::prune_stale_outputs;
 
 use metassr_bundler::WebBundler;
 use metassr_fs_analyzer::{
@@ -141,18 +143,17 @@ impl ServerSideBuilder {
     /// Runs post-bundle processing: manifest generation, head loading, and SSG pages.
     /// Head is already bundled by the combined build, so we just load it (bundler=false).
     pub fn finish_build(&self, state: ServerBuildState) -> Result<()> {
+        let previous_manifest = Manifest::load(&self.dist_path).ok();
         let dist = DistDir::new(&self.dist_path)?.analyze()?;
 
-        let manifest = ManifestGenerator::new(
+        let mut manifest = ManifestGenerator::new(
             state.targets.clone(),
             state.cache_dir.clone(),
             dist,
             self.dist_path.clone(),
         )
         .generate(&state.head)?;
-        manifest.write(&self.dist_path.clone())?;
 
-        // Head was already bundled in the combined esbuild call, just load it
         if let Err(e) = HeadRenderer::new(
             &manifest.global.head,
             state.cache_dir.clone(),
@@ -175,7 +176,15 @@ impl ServerSideBuilder {
             {
                 return Err(anyhow!("Couldn't generate pages: {e}"));
             }
+            manifest.mark_static_html();
         }
+
+        manifest.write(&self.dist_path)?;
+
+        if let Some(previous) = previous_manifest {
+            prune_stale_outputs(&self.dist_path, &previous, &manifest)?;
+        }
+
         Ok(())
     }
 }

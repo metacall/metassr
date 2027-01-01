@@ -8,7 +8,7 @@ use std::{
 
 use crate::{
     client::ClientBuilder,
-    server::{BuildingType, ServerSideBuilder},
+    server::{prune::StaleStyleGuard, BuildingType, ServerSideBuilder},
 };
 use anyhow::{anyhow, Result};
 use metassr_api_handler::{scanner::tag_for_path, ApiRoutes};
@@ -273,6 +273,7 @@ impl Rebuilder {
 
         {
             let instant = Instant::now();
+            let style_guard = StaleStyleGuard::prepare(Path::new(out_dir));
             let bundler = WebBundler::new(&combined_targets, out_dir, true)?;
             if let Err(e) = bundler.exec() {
                 let msg = format!("Bundling failed: {e}");
@@ -280,6 +281,7 @@ impl Rebuilder {
                 error!(target = "rebuilder", message = clean_log_msg);
                 return Err(anyhow!(msg));
             }
+            style_guard.commit();
             debug!(
                 target = "rebuilder",
                 message = "Bundling is completed",
